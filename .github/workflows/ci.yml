@@ -1,0 +1,162 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  schedule:
+    # Weekly. The stack builds against pinned upstream refs and published base
+    # images; a scheduled run surfaces drift here instead of in an issue report.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose:
+    name: Build and start the stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Keep the CI dataset small; the demo default is set in docker-compose.yml.
+      N_TRANSACTIONS: 20000
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          mkdir -p shared/db
+          cp shared/db/datamart.duckdb.example shared/db/datamart.duckdb
+
+      - name: Build images
+        run: docker compose build
+
+      - name: Start the stack
+        run: docker compose up --detach
+
+      - name: Wait for services
+        run: |
+          wait_for() {
+            name="$1"
+            url="$2"
+            echo "Waiting for $name at $url"
+            for _ in $(seq 1 60); do
+              if curl --fail --silent --show-error --location --output /dev/null "$url"; then
+                echo "$name is reachable"
+                return 0
+              fi
+              sleep 5
+            done
+            echo "::error::$name never became reachable at $url"
+            return 1
+          }
+
+          wait_for Dagster http://localhost:3000
+          wait_for Superset http://localhost:8088
+
+      # Services answering on a port is not the same as the pipeline working.
+      # Materialise the assets and check what they wrote: this job used to go
+      # green on "the containers came up", which says nothing about the data.
+      - name: Materialise the assets and check the warehouse
+        run: |
+          docker compose exec -T dagster dagster asset materialize --select '*' -f /definitions.py
+          docker compose exec -T dagster python - < .github/scripts/check_warehouse.py
+
+      # Superset reads the warehouse with its own duckdb, pinned in
+      # postcard-company-datamart's superset/requirements.txt rather than in
+      # this repo. A newer writer here would produce a file it cannot open.
+      - name: Check Superset can read the warehouse
+        run: |
+          docker compose exec -T superset python - <<'CHECK'
+          import time
+
+          import duckdb
+
+          error = None
+          for _ in range(60):
+              try:
+                  con = duckdb.connect("/app/superset_home/db/datamart.duckdb", read_only=True)
+              except duckdb.Error as e:
+                  # Either a pipeline process still holds the file, which clears,
+                  # or the format is one this duckdb cannot read, which does not.
+                  error = e
+                  time.sleep(5)
+                  continue
+              schemas = con.execute(
+                  "select table_schema from information_schema.tables"
+                  " where table_name = 'fact_sales'"
+              ).fetchall()
+              counts = {
+                  s: con.execute(f'select count(*) from "{s}".fact_sales').fetchone()[0]
+                  for (s,) in schemas
+              }
+              con.close()
+              print(f"Superset's duckdb {duckdb.__version__} sees fact_sales rows: {counts}")
+              assert counts and max(counts.values()) > 0, "Superset sees no fact_sales rows"
+              raise SystemExit(0)
+          raise SystemExit(f"Superset's duckdb {duckdb.__version__} cannot open the warehouse: {error}")
+          CHECK
+
+      - name: Container status and logs on failure
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --no-color --tail=300
+
+      - name: Tear down
+        if: always()
+        run: docker compose down --volumes --remove-orphans
+
+  images:
+    name: Collect base images
+    # Only on the weekly run and on demand: base images change far less often
+    # than the code, and pulling them on every PR would slow the gate for nothing.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.collect.outputs.matrix }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Read the image refs out of the Dockerfiles and compose file
+        id: collect
+        run: |
+          matrix=$(
+            {
+              grep -h '^FROM ' */Dockerfile | awk '{print $2}'
+              grep -hE '^[[:space:]]+image: ' docker-compose.yml | awk '{print $2}'
+            } | grep -v '\${' | sort -u | jq -R . | jq -sc .
+          )
+          echo "$matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  scan:
+    name: Scan ${{ matrix.image }}
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.matrix) }}
+    steps:
+      # Reports rather than gates. These are upstream releases we pin but do not
+      # control, so a fresh CVE should be visible here without turning the build
+      # red until upstream ships a fix. Set exit-code to 1 to make it a gate.
+      - name: Scan for known vulnerabilities
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ matrix.image }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: "0"
