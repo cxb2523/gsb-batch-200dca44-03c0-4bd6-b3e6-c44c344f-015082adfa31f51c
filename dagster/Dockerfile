@@ -10,6 +10,7 @@ RUN uv pip install --system -r /tmp/requirements.txt
 
 WORKDIR /
 
+COPY warehouse_check.py /warehouse_check.py
 COPY dagster/definitions.py /definitions.py
 COPY dagster/entrypoint.sh /entrypoint.sh
 

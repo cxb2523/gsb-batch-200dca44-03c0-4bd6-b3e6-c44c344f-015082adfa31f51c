@@ -80,6 +80,34 @@ The data is fictional and automatically generated. Any similarities with existin
     - tests the model
 4. Analyze and visually explore the data using Superset or directly query the Data Warehouse database instance
 
+### Dagster assets and warehouse checks
+
+The materialization is gated on the warehouse actually being usable, not just
+on dbt's exit code. Three assets run in order:
+
+1. `warehouse_ready` — before dbt runs, confirms the file at
+   `DUCKDB_FILE_PATH` can be opened **read-only**. It then checks that
+   `fact_sales` is queryable in some schema; a pristine empty first-run
+   database (the shipped `datamart.duckdb.example`) is accepted so dbt can
+   create the table, while a missing/locked file or a populated database that
+   still lacks `fact_sales` is retried with a bounded wait
+   (`WAREHOUSE_READY_TIMEOUT_SECONDS`, default `900`;
+   `WAREHOUSE_READY_POLL_SECONDS`, default `10`) and fails explicitly on
+   timeout.
+2. `postcard_company_dbt_assets` — the `dbt build`, which depends on
+   `warehouse_ready`.
+3. `fact_sales_row_count_check` — after the build, sums the row counts of the
+   three source parquet feeds (`main`, `resellers_type1`,
+   `resellers_type2` under `INPUT_FILES_PATH`) and compares them to the
+   largest `fact_sales` row count across any schema. A mismatch fails the
+   asset and logs both the expected and the actual count.
+
+The schema lookup, multi-schema "largest count wins" rule, and parquet
+summing live in `warehouse_check.py`, which is shared with the CI gate
+`.github/scripts/check_warehouse.py`, so the orchestrator and CI apply exactly
+one definition of "the rows match". Every DuckDB connection is closed on both
+the success and exception paths.
+
 For superset, the default credentials are: user = admin, password = admin
 
 

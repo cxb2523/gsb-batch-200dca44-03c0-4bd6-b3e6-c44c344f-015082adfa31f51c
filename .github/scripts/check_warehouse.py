@@ -4,6 +4,11 @@ Meant to be piped into a container that has duckdb and the shared volume:
 
     docker compose exec -T <service> python - < .github/scripts/check_warehouse.py
 
+The actual check semantics live in ``warehouse_check.py`` (copied to the root
+of the dagster image) and are shared with the Dagster readiness /
+reconciliation assets, so CI and the orchestrator cannot drift into two
+different definitions of "the rows match".
+
 fact_sales holds one row per source transaction, so the expected count is the
 three sales feeds added up. Reading that off the parquet files rather than
 hardcoding it keeps the check honest when N_TRANSACTIONS changes, and makes it
@@ -14,81 +19,46 @@ import os
 import sys
 import time
 
-import duckdb
+# When piped over stdin inside the container the shared module lives at
+# /warehouse_check.py; when run from a checkout it lives at the repo root.
+# Try the container path first, then fall back to the repository layout.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+for _candidate in ("/", _REPO_ROOT):
+    if _candidate not in sys.path:
+        sys.path.insert(0, _candidate)
+
+from warehouse_check import (  # noqa: E402
+    DEFAULT_POLL_INTERVAL_SECONDS,
+    expected_rows,
+    fact_rows,
+)
 
 WAREHOUSE = os.environ.get("DUCKDB_FILE_PATH", "/shared/db/datamart.duckdb")
-PARQUET = os.environ.get("INPUT_FILES_PATH", "/shared/parquet")
-FEEDS = ("main", "resellers_type1", "resellers_type2")
 TIMEOUT = int(os.environ.get("CHECK_TIMEOUT_SECONDS", "900"))
 
 
-def expected_rows():
-    con = duckdb.connect()
-    try:
-        return sum(
-            con.execute(
-                f"select count(*) from read_parquet('{PARQUET}/{feed}.parquet')"
-            ).fetchone()[0]
-            for feed in FEEDS
+def main():
+    want = expected_rows()
+    print(f"source feeds hold {want:,} transactions between them", flush=True)
+
+    seen = None
+    deadline = time.time() + TIMEOUT
+    while time.time() < deadline:
+        seen = fact_rows(WAREHOUSE)
+        print(
+            f"  fact_sales: {seen if seen is not None else 'not built yet'}",
+            flush=True,
         )
-    finally:
-        con.close()
+        if seen == want:
+            print(f"fact_sales holds {seen:,} rows, one per source transaction")
+            return 0
+        time.sleep(DEFAULT_POLL_INTERVAL_SECONDS)
+
+    print(
+        f"::error::fact_sales holds {seen} rows after {TIMEOUT}s, expected {want}"
+    )
+    return 1
 
 
-def fact_rows():
-    """Largest row count of any fact_sales in the warehouse, or None.
-
-    The schema is looked up rather than assumed, because the engines across
-    these repos do not name it alike. information_schema covers views as well
-    as tables, which matters for SQLMesh: it keeps the physical tables under
-    mangled names and exposes fact_sales as a view in its virtual layer, so
-    looking only at tables finds nothing even after a successful plan.
-
-    A writer still holding the file, or a model that does not exist yet, is a
-    "not yet" rather than a failure.
-    """
-    try:
-        con = duckdb.connect(WAREHOUSE, read_only=True)
-    except Exception:
-        return None
-    try:
-        found = con.execute(
-            "select table_schema from information_schema.tables "
-            "where table_name = 'fact_sales'"
-        ).fetchall()
-        if not found:
-            return None
-        counts = {}
-        for (schema,) in found:
-            try:
-                counts[schema] = con.execute(
-                    f'select count(*) from "{schema}".fact_sales'
-                ).fetchone()[0]
-            except Exception:
-                continue
-        if not counts:
-            return None
-        if len(counts) > 1:
-            print(f"    found fact_sales in {counts}", flush=True)
-        return max(counts.values())
-    except Exception:
-        return None
-    finally:
-        con.close()
-
-
-want = expected_rows()
-print(f"source feeds hold {want:,} transactions between them", flush=True)
-
-seen = None
-deadline = time.time() + TIMEOUT
-while time.time() < deadline:
-    seen = fact_rows()
-    print(f"  fact_sales: {seen if seen is not None else 'not built yet'}", flush=True)
-    if seen == want:
-        print(f"fact_sales holds {seen:,} rows, one per source transaction")
-        sys.exit(0)
-    time.sleep(10)
-
-print(f"::error::fact_sales holds {seen} rows after {TIMEOUT}s, expected {want}")
-sys.exit(1)
+if __name__ == "__main__":
+    sys.exit(main())

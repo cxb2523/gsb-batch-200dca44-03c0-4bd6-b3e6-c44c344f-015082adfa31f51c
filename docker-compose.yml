@@ -26,6 +26,12 @@ services:
     environment:
         DUCKDB_FILE_PATH: /shared/db/datamart.duckdb
         INPUT_FILES_PATH: /shared/parquet
+        # How long the Dagster readiness/reconciliation assets wait for the
+        # warehouse file to open read-only and fact_sales to appear before
+        # failing. Defaults match the historical CI gate (900 s); override in
+        # .env to tune without editing code.
+        WAREHOUSE_READY_TIMEOUT_SECONDS: ${WAREHOUSE_READY_TIMEOUT_SECONDS:-900}
+        WAREHOUSE_READY_POLL_SECONDS: ${WAREHOUSE_READY_POLL_SECONDS:-10}
     volumes:
         - ./shared:/shared
         - ./dbt/postcard_company:/postcard_company
