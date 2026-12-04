@@ -14,6 +14,11 @@ with tab_file:
         "Drop one or more files",
         type=["csv", "txt", "xlsx", "xls", "xlsm", "json", "zip", "db", "sqlite", "sqlite3"],
         accept_multiple_files=True)
+    overwrite = st.checkbox(
+        "Replace an existing dataset with the same name",
+        value=False, key="_overwrite",
+        help="When checked, re-uploading a same-named file overwrites the old frame "
+             "and invalidates every AI insight cached for the previous version.")
 
     if files:
         prog = st.progress(0.0, text="Reading files…")

@@ -76,7 +76,11 @@ with t4:
             st.success("Password updated.")
     st.divider()
     if st.button("🧹 Clear session datasets"):
-        for k in ("datasets", "mapping", "clean_log", "ai_cache"):
+        for k in ("datasets", "mapping", "clean_log", "ai_cache", "versions",
+                  "insight_stale"):
             st.session_state[k] = {}
+        st.session_state["version_seq"] = 0
         st.session_state["active"] = None
+        # A carried-over insight could otherwise be silently reused later.
+        st.session_state.pop("_report_insights", None)
         st.rerun()

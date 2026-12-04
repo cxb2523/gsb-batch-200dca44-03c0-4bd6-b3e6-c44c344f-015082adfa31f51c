@@ -15,6 +15,24 @@ if not state.require_data():
 mapping = state.mapping()
 df = prepare(state.active_df(), mapping)
 name = state.active_name()
+data_version = state.active_version()
+
+# An insight text sent over from the AI Insights page carries its source
+# version. Validate it before it can ever reach a report.
+handoff = st.session_state.get("_report_insights")
+if handoff and isinstance(handoff, dict) and handoff.get("dataset") == name:
+    if handoff.get("version") != data_version:
+        st.warning("The AI insights sent from the Insights page were generated "
+                   f"from an older version of **{name}**. A fresh, consistent "
+                   "insight will be generated when you build the report — the "
+                   "outdated text will not be reused.", icon="⚠️")
+    else:
+        st.success("Using the AI insights sent from the Insights page "
+                   f"(version `{handoff.get('version')}`).", icon="✅")
+elif handoff and not isinstance(handoff, dict):
+    # Legacy payload from an older session — never trust version-less text.
+    handoff = None
+    st.session_state.pop("_report_insights", None)
 
 c1, c2 = st.columns([2, 1])
 title = c1.text_input("Report title", f"Business Performance Report — {name}")
@@ -32,13 +50,18 @@ if st.button("🛠 Build report", type="primary"):
     with st.spinner("Assembling report…"):
         insights_md = ""
         if "AI insights" in sections:
-            cached = st.session_state["ai_cache"].get(name)
-            if use_ai or not cached:
-                insights_md, engine = insights.generate_report(df, mapping)
-                st.session_state["ai_cache"][name] = {"text": insights_md, "engine": engine}
+            decision = state.resolve_report_insights(name, mapping, handoff, use_ai)
+            if decision["source"] == "handoff":
+                insights_md = decision["handoff"]["text"]
+            elif decision["source"] == "cache":
+                insights_md = decision["entry"]["text"]
             else:
-                insights_md = cached["text"]
-        insights_md = st.session_state.get("_report_insights", insights_md)
+                # Version mismatch (or an explicit fresh request): regenerate
+                # against the current data instead of reusing stale text.
+                insights_md, engine = insights.generate_report(df, mapping)
+                state.store_insight(name, df, mapping, insights_md, engine)
+            # A handoff is single-use: later builds must not silently replay it.
+            st.session_state.pop("_report_insights", None)
 
         tables = {}
         if "Product performance" in sections:
