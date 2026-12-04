@@ -512,127 +512,45 @@ function sortRows(rows: Row[], orderBy: NormalizedSort[]): Row[] {
 export function executePlan(rows: Row[], rawPlan: QueryPlan, columns: string[]): QueryResult {
   const plan = normalizePlan(rawPlan, columns)
 
+  const aggregated = plan.aggregates.length > 0
+  if (aggregated) {
+    // Aggregates share their accumulation/finalization with the streaming
+    // entry point, so both paths produce identical results.
+    const aggregator = createStreamingAggregatorFrom(plan)
+    aggregator.addRows(rows)
+    return aggregator.finish()
+  }
+
   let working = rows
   if (plan.where.length > 0) {
     working = rows.filter((row) => plan.where.every((c) => matches(row, c)))
   }
 
-  const aggregated = plan.aggregates.length > 0
+  const outColumns: string[] = plan.select.length > 0 ? plan.select : columns
   let outRows: Row[]
-  let outColumns: string[]
-
-  if (aggregated) {
-    const groups = new Map<string, GroupState>()
-    for (const row of working) {
-      const keys = plan.groupBy.map((g) => row[g])
-      const key = keys.map(keyOf).join("\u0001")
-      let g = groups.get(key)
-      if (!g) {
-        g = {
-          keys,
-          count: 0,
-          acc: plan.aggregates.map((a) => ({
-            count: 0,
-            sum: 0,
-            min: undefined,
-            max: undefined,
-            distinct: a.fn === "count_distinct" ? new Set<string>() : null,
-          })),
-        }
-        groups.set(key, g)
-      }
-      g.count++
-      plan.aggregates.forEach((a, i) => {
-        if (!a.column) return
-        const v = row[a.column]
-        if (isNullish(v)) return
-        const s = g!.acc[i]
-        s.count++
-        if (a.fn === "sum" || a.fn === "avg") {
-          const n = toNumber(v)
-          if (!Number.isNaN(n)) s.sum += n
-        } else if (a.fn === "min") {
-          if (s.min === undefined || compareValues(v, s.min) < 0) s.min = v
-        } else if (a.fn === "max") {
-          if (s.max === undefined || compareValues(v, s.max) > 0) s.max = v
-        } else if (a.fn === "count_distinct") {
-          s.distinct!.add(keyOf(v))
-        }
-      })
-    }
-
-    outColumns = [...plan.groupBy, ...plan.aggregates.map((a) => a.alias)]
+  // Sort before projecting so "ids ordered by amount" works even when
+  // amount isn't selected.
+  if (plan.orderBy.length > 0) working = sortRows(working, plan.orderBy)
+  if (plan.select.length > 0 || plan.distinct) {
+    const seen = plan.distinct ? new Set<string>() : null
     outRows = []
-    for (const g of groups.values()) {
+    for (const row of working) {
       const out: Row = {}
-      plan.groupBy.forEach((col, i) => (out[col] = g.keys[i]))
-      plan.aggregates.forEach((a, i) => {
-        const s = g.acc[i]
-        let value: unknown
-        switch (a.fn) {
-          case "count":
-            value = a.column ? s.count : g.count
-            break
-          case "count_distinct":
-            value = s.distinct!.size
-            break
-          case "sum":
-            value = s.sum
-            break
-          case "avg":
-            value = s.count > 0 ? s.sum / s.count : null
-            break
-          case "min":
-            value = s.min ?? null
-            break
-          case "max":
-            value = s.max ?? null
-            break
-        }
-        out[a.alias] = value
-      })
-      outRows.push(out)
-    }
-    // An aggregate with no groups and no rows still yields one row
-    if (plan.groupBy.length === 0 && outRows.length === 0) {
-      const out: Row = {}
-      plan.aggregates.forEach((a) => {
-        out[a.alias] = a.fn === "count" || a.fn === "count_distinct" ? 0 : null
-      })
+      for (const c of outColumns) out[c] = row[c]
+      if (seen) {
+        const key = outColumns.map((c) => keyOf(out[c])).join("\u0001")
+        if (seen.has(key)) continue
+        seen.add(key)
+      }
       outRows.push(out)
     }
   } else {
-    outColumns = plan.select.length > 0 ? plan.select : columns
-    // Sort before projecting so "ids ordered by amount" works even when
-    // amount isn't selected.
-    if (plan.orderBy.length > 0) working = sortRows(working, plan.orderBy)
-    if (plan.select.length > 0 || plan.distinct) {
-      const seen = plan.distinct ? new Set<string>() : null
-      outRows = []
-      for (const row of working) {
-        const out: Row = {}
-        for (const c of outColumns) out[c] = row[c]
-        if (seen) {
-          const key = outColumns.map((c) => keyOf(out[c])).join("\u0001")
-          if (seen.has(key)) continue
-          seen.add(key)
-        }
-        outRows.push(out)
-      }
-    } else {
-      outRows = working
-    }
-  }
-
-  // Aggregated output is sorted here; row listings were sorted before projection.
-  if (aggregated && plan.orderBy.length > 0) {
-    outRows = sortRows(outRows, plan.orderBy)
+    outRows = working
   }
 
   const totalRows = outRows.length
-  // Aggregates without a limit show every group (up to the hard cap); row
-  // listings default to a short page.
-  const effectiveLimit = plan.limit ?? (aggregated ? MAX_RESULT_ROWS : DEFAULT_ROW_LIMIT)
+  // Row listings default to a short page.
+  const effectiveLimit = plan.limit ?? DEFAULT_ROW_LIMIT
   const limited = outRows.slice(0, Math.min(effectiveLimit, MAX_RESULT_ROWS))
 
   return {
@@ -640,7 +558,160 @@ export function executePlan(rows: Row[], rawPlan: QueryPlan, columns: string[]):
     rows: limited,
     totalRows,
     truncated: limited.length < totalRows,
-    aggregated,
+    aggregated: false,
+  }
+}
+
+/** Streaming aggregation entry point: accumulate state per batch, never keep rows. */
+export interface StreamingAggregator {
+  /** Feed one batch of rows; returns the total number of rows accumulated so far. */
+  addRows(rows: Row[]): number
+  /** Number of rows accumulated so far (after `where` filtering). */
+  readonly rowCount: number
+  /** Build the final `QueryResult` from the accumulated group state. */
+  finish(): QueryResult
+}
+
+/**
+ * Create an accumulator for an aggregated plan. Rows are filtered and folded
+ * into per-group state as they arrive, so memory use depends on the number of
+ * groups and distinct values, not on how many rows are streamed.
+ *
+ * Throws `PlanError` for plans without aggregates — row-mode queries must go
+ * through `executePlan` since they need the rows themselves.
+ */
+export function createStreamingAggregator(rawPlan: QueryPlan, columns: string[]): StreamingAggregator {
+  const plan = normalizePlan(rawPlan, columns)
+  if (plan.aggregates.length === 0) {
+    throw new PlanError("Streaming execution requires an aggregate query plan.")
+  }
+  return createStreamingAggregatorFrom(plan)
+}
+
+/**
+ * Convenience wrapper: run an aggregate plan over a sequence of row batches.
+ * Equivalent to accumulating each batch with `createStreamingAggregator` and
+ * calling `finish()`, and to `executePlan` on the concatenated rows.
+ */
+export async function executePlanStreaming(
+  batches: Iterable<Row[]> | AsyncIterable<Row[]>,
+  rawPlan: QueryPlan,
+  columns: string[]
+): Promise<QueryResult> {
+  const aggregator = createStreamingAggregator(rawPlan, columns)
+  for await (const batch of batches) aggregator.addRows(batch)
+  return aggregator.finish()
+}
+
+function createStreamingAggregatorFrom(plan: NormalizedPlan): StreamingAggregator {
+  const groups = new Map<string, GroupState>()
+  let rowCount = 0
+
+  return {
+    get rowCount() {
+      return rowCount
+    },
+
+    addRows(rows: Row[]): number {
+      for (const row of rows) {
+        if (plan.where.length > 0 && !plan.where.every((c) => matches(row, c))) continue
+        rowCount++
+
+        const keys = plan.groupBy.map((g) => row[g])
+        const key = keys.map(keyOf).join("\u0001")
+        let g = groups.get(key)
+        if (!g) {
+          g = {
+            keys,
+            count: 0,
+            acc: plan.aggregates.map((a) => ({
+              count: 0,
+              sum: 0,
+              min: undefined,
+              max: undefined,
+              distinct: a.fn === "count_distinct" ? new Set<string>() : null,
+            })),
+          }
+          groups.set(key, g)
+        }
+        g.count++
+        plan.aggregates.forEach((a, i) => {
+          if (!a.column) return
+          const v = row[a.column]
+          if (isNullish(v)) return
+          const s = g!.acc[i]
+          s.count++
+          if (a.fn === "sum" || a.fn === "avg") {
+            const n = toNumber(v)
+            if (!Number.isNaN(n)) s.sum += n
+          } else if (a.fn === "min") {
+            if (s.min === undefined || compareValues(v, s.min) < 0) s.min = v
+          } else if (a.fn === "max") {
+            if (s.max === undefined || compareValues(v, s.max) > 0) s.max = v
+          } else if (a.fn === "count_distinct") {
+            s.distinct!.add(keyOf(v))
+          }
+        })
+      }
+      return rowCount
+    },
+
+    finish(): QueryResult {
+      const outColumns = [...plan.groupBy, ...plan.aggregates.map((a) => a.alias)]
+      let outRows: Row[] = []
+      for (const g of groups.values()) {
+        const out: Row = {}
+        plan.groupBy.forEach((col, i) => (out[col] = g.keys[i]))
+        plan.aggregates.forEach((a, i) => {
+          const s = g.acc[i]
+          let value: unknown
+          switch (a.fn) {
+            case "count":
+              value = a.column ? s.count : g.count
+              break
+            case "count_distinct":
+              value = s.distinct!.size
+              break
+            case "sum":
+              value = s.sum
+              break
+            case "avg":
+              value = s.count > 0 ? s.sum / s.count : null
+              break
+            case "min":
+              value = s.min ?? null
+              break
+            case "max":
+              value = s.max ?? null
+              break
+          }
+          out[a.alias] = value
+        })
+        outRows.push(out)
+      }
+      // An aggregate with no groups and no rows still yields one row
+      if (plan.groupBy.length === 0 && outRows.length === 0) {
+        const out: Row = {}
+        plan.aggregates.forEach((a) => {
+          out[a.alias] = a.fn === "count" || a.fn === "count_distinct" ? 0 : null
+        })
+        outRows.push(out)
+      }
+      if (plan.orderBy.length > 0) outRows = sortRows(outRows, plan.orderBy)
+
+      const totalRows = outRows.length
+      // Aggregates without a limit show every group (up to the hard cap).
+      const effectiveLimit = plan.limit ?? MAX_RESULT_ROWS
+      const limited = outRows.slice(0, Math.min(effectiveLimit, MAX_RESULT_ROWS))
+
+      return {
+        columns: outColumns,
+        rows: limited,
+        totalRows,
+        truncated: limited.length < totalRows,
+        aggregated: true,
+      }
+    },
   }
 }
 
@@ -793,7 +864,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
   const more = ctx.schema.length > cols.length ? `\n- …and ${ctx.schema.length - cols.length} more columns` : ""
   const coverage =
     ctx.loadedRows < ctx.totalRows
-      ? ` Only the first ${ctx.loadedRows.toLocaleString()} rows are available for querying.`
+      ? ` Aggregate questions run over the whole file; listing questions read only the ${ctx.loadedRows.toLocaleString()} rows loaded so far.`
       : ""
 
   return [
@@ -836,12 +907,21 @@ export function simplifyType(type: string): string {
   return type
 }
 
+/**
+ * Coverage sentence for an answer: the rows that actually fed the result
+ * (`queriedRows`) vs. the rows in the file (`totalRows`). Empty when every
+ * row was covered, so answers don't need to mention coverage in the common
+ * case.
+ */
+export function describeCoverage(queriedRows: number, totalRows: number): string {
+  if (totalRows <= 0 || queriedRows >= totalRows) return ""
+  return `Only ${queriedRows.toLocaleString()} of ${totalRows.toLocaleString()} rows were used for this result`
+}
+
 /** The follow-up prompt that turns a query result into a plain-language answer. */
-export function buildAnswerPrompt(question: string, result: QueryResult, loadedRows: number, totalRows: number): string {
-  const coverage =
-    loadedRows < totalRows
-      ? ` Note: only the first ${loadedRows.toLocaleString()} of ${totalRows.toLocaleString()} rows were queried; mention this briefly.`
-      : ""
+export function buildAnswerPrompt(question: string, result: QueryResult, queriedRows: number, totalRows: number): string {
+  const coverageText = describeCoverage(queriedRows, totalRows)
+  const coverage = coverageText ? ` Note: ${coverageText}; mention this briefly.` : ""
   return [
     `Query result:`,
     formatResultForModel(result),

@@ -1,12 +1,16 @@
 import { describe, test, expect } from "bun:test"
 import {
   executePlan,
+  executePlanStreaming,
+  createStreamingAggregator,
   normalizePlan,
   parsePlanResponse,
   planToSql,
   resolveColumn,
   compareValues,
   formatResultForModel,
+  buildAnswerPrompt,
+  describeCoverage,
   buildSystemPrompt,
   suggestQuestions,
   PlanError,
@@ -292,6 +296,106 @@ describe("executePlan — aggregates", () => {
   })
 })
 
+describe("executePlanStreaming", () => {
+  /** Split rows into small batches to exercise multi-batch accumulation. */
+  function batches(rows: Row[], size = 2): Row[][] {
+    const out: Row[][] = []
+    for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size))
+    return out
+  }
+
+  const plans = [
+    { aggregates: [{ fn: "count" }] },
+    { aggregates: [{ fn: "sum", column: "amount" }, { fn: "avg", column: "amount" }, { fn: "min", column: "amount" }, { fn: "max", column: "big" }] },
+    { aggregates: [{ fn: "count_distinct", column: "city", alias: "cities" }] },
+    { groupBy: ["city"], aggregates: [{ fn: "sum", column: "amount", alias: "total" }, { fn: "count" }], orderBy: [{ column: "total", direction: "desc" }] },
+    { groupBy: ["active"], orderBy: [{ column: "count", direction: "desc" }] },
+    { where: [{ column: "city", op: "neq", value: "paris" }], aggregates: [{ fn: "avg", column: "amount", alias: "avg" }] },
+    { groupBy: ["city"], aggregates: [{ fn: "sum", column: "amount", alias: "total" }], limit: 2, orderBy: [{ column: "total", direction: "desc" }] },
+  ]
+
+  for (const plan of plans) {
+    test(`matches executePlan for ${JSON.stringify(plan).slice(0, 60)}…`, async () => {
+      const expected = executePlan(rows, plan, columns)
+      const actual = await executePlanStreaming(batches(rows), plan, columns)
+      expect(actual).toEqual(expected)
+      expect(actual.aggregated).toBe(true)
+    })
+  }
+
+  test("works with async batches", async () => {
+    async function* gen() {
+      for (const b of batches(rows, 3)) yield b
+    }
+    const result = await executePlanStreaming(gen(), plans[0], columns)
+    expect(result.rows).toEqual([{ count: 5 }])
+  })
+
+  test("empty input yields count 0 and null sum, matching executePlan", async () => {
+    const plan = { aggregates: [{ fn: "count" }, { fn: "sum", column: "amount" }] }
+    const expected = executePlan([], plan, columns)
+    const actual = await executePlanStreaming([], plan, columns)
+    expect(actual).toEqual(expected)
+    expect(actual.rows).toEqual([{ count: 0, "sum(amount)": null }])
+    expect(actual.columns).toEqual(["count", "sum(amount)"])
+    expect(actual.totalRows).toBe(1)
+    expect(actual.truncated).toBe(false)
+  })
+
+  test("empty batches and no batches behave the same", async () => {
+    const plan = { aggregates: [{ fn: "count" }] }
+    expect(await executePlanStreaming([[], []], plan, columns)).toEqual(executePlan([], plan, columns))
+    expect(await executePlanStreaming([], plan, columns)).toEqual(executePlan([], plan, columns))
+  })
+
+  test("aggregator tracks the number of rows that passed the filter", () => {
+    const aggregator = createStreamingAggregator(
+      { where: [{ column: "city", op: "eq", value: "Berlin" }], aggregates: [{ fn: "count" }] },
+      columns
+    )
+    expect(aggregator.addRows(rows.slice(0, 2))).toBe(0)
+    expect(aggregator.addRows(rows.slice(2))).toBe(2)
+    expect(aggregator.rowCount).toBe(2)
+  })
+
+  test("rejects row-mode plans for streaming", () => {
+    expect(() => createStreamingAggregator({ select: ["id"] }, columns)).toThrow(PlanError)
+  })
+
+  test("column names, truncation and ordering match executePlan at the row cap", async () => {
+    // More groups than the hard cap forces truncation on both paths.
+    const many: Row[] = Array.from({ length: MAX_RESULT_ROWS + 10 }, (_, i) => ({ id: i, group: `g${i}` }))
+    const plan = { groupBy: ["group"], aggregates: [{ fn: "sum", column: "id", alias: "total" }], orderBy: [{ column: "total", direction: "desc" }] }
+    const expected = executePlan(many, plan, ["id", "group"])
+    const actual = await executePlanStreaming(batches(many, 50), plan, ["id", "group"])
+    expect(actual).toEqual(expected)
+    expect(actual.truncated).toBe(true)
+    expect(actual.totalRows).toBe(MAX_RESULT_ROWS + 10)
+    expect(actual.rows.length).toBe(MAX_RESULT_ROWS)
+  })
+})
+
+describe("coverage text", () => {
+  test("describeCoverage is empty when everything was covered", () => {
+    expect(describeCoverage(60, 60)).toBe("")
+    expect(describeCoverage(1000, 60)).toBe("")
+  })
+
+  test("describeCoverage names the scanned and total rows", () => {
+    expect(describeCoverage(100_000, 1_000_000)).toBe(
+      "Only 100,000 of 1,000,000 rows were used for this result"
+    )
+  })
+
+  test("buildAnswerPrompt asks for coverage only when partial", () => {
+    const result = executePlan(rows, { aggregates: [{ fn: "count" }] }, columns)
+    const full = buildAnswerPrompt("how many?", result, 5, 5)
+    expect(full).not.toContain("Only ")
+    const partial = buildAnswerPrompt("how many?", result, 2, 5)
+    expect(partial).toContain("Only 2 of 5 rows were used for this result")
+  })
+})
+
 describe("compareValues", () => {
   test("orders mixed types sensibly", () => {
     expect(compareValues(1, 2)).toBeLessThan(0)
@@ -383,7 +487,8 @@ describe("buildSystemPrompt", () => {
       schema: [{ name: "id", type: "Int64" }],
       sampleRows: [],
     })
-    expect(prompt).toContain("Only the first 100,000 rows are available")
+    expect(prompt).toContain("Aggregate questions run over the whole file")
+    expect(prompt).toContain("100,000 rows loaded so far")
   })
 })
 

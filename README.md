@@ -53,7 +53,9 @@ Your bucket must allow cross-origin reads from the app. In the **S3 console** �
 
 ## Chat to your Parquet
 
-Open a file, switch to the **Chat** tab and ask things like *"average price by category"* or *"top 10 customers by total amount"*. The question goes to **Gemini Nano**, the small language model built into Chrome, which answers with a structured query plan (filter / group / aggregate / sort / limit) constrained by a JSON schema. The plan is validated against the file's real columns, executed in TypeScript over the rows parquet-wasm already decoded, and the result is handed back to the model for a plain-language answer. The generated query is shown under each answer, rendered as SQL for readability.
+Open a file, switch to the **Chat** tab and ask things like *"average price by category"* or *"top 10 customers by total amount"*. The question goes to **Gemini Nano**, the small language model built into Chrome, which answers with a structured query plan (filter / group / aggregate / sort / limit) constrained by a JSON schema. The plan is validated against the file's real columns, executed in TypeScript, and the result is handed back to the model for a plain-language answer. The generated query is shown under each answer, rendered as SQL for readability.
+
+Aggregate questions (*"total sales"*, *"average price"*, *"how many rows"*) stream the whole file through a per-group accumulator in batches, so they cover every row rather than only the rows the table happens to have loaded. Only group state is kept in memory, not the rows themselves. Listing questions still run over the rows already loaded into the table. Files are read up to 100,000 rows for queries; when an aggregate hits that limit, the answer and the result card say how many rows were actually used, and a **Stop query** button cancels a long read (no partial result is shown).
 
 Like everything else in this app, the model runs **on your device** — questions, schema and data never leave the browser.
 
@@ -63,7 +65,7 @@ Like everything else in this app, the model runs **on your device** — question
 - Hardware that can run the model: a GPU with more than 4 GB of VRAM *or* 16 GB of RAM with 4+ cores, and about 22 GB of free disk space for the one-time model download (roughly 2 GB on disk once installed).
 - Chrome downloads Gemini Nano the first time you ask a question; a progress indicator shows in the Chat tab.
 
-Without the model the Chat tab still works in a reduced form: the suggested questions run as ready-made queries. Files are queried up to the first 100,000 rows; the answer says so when a file is larger.
+Without the model the Chat tab still works in a reduced form: the suggested questions run as ready-made queries. Aggregate questions cover the whole file up to the first 100,000 rows, and the answer says so when a file is larger.
 
 See Chrome's [Prompt API documentation](https://developer.chrome.com/docs/ai/prompt-api) for the current hardware and availability details.
 

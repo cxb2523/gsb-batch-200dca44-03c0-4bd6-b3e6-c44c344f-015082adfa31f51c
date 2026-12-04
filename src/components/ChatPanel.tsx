@@ -10,6 +10,7 @@ import {
   Database,
   ShieldCheck,
   RotateCcw,
+  X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -22,12 +23,19 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { readAllParquetRows, type ParquetData, type ParquetSource } from "@/lib/parquet"
+import {
+  readAllParquetRows,
+  streamParquetRows,
+  type ParquetData,
+  type ParquetSource,
+} from "@/lib/parquet"
 import {
   buildAnswerPrompt,
   buildSystemPrompt,
+  createStreamingAggregator,
   executePlan,
   formatCell,
+  normalizePlan,
   parsePlanResponse,
   planResponseSchema,
   planToSql,
@@ -66,6 +74,10 @@ interface AssistantMessage {
   explanation?: string
   sql?: string
   result?: QueryResult
+  /** Rows that actually fed the calculation vs. rows in the file. */
+  coverage?: { scanned: number; total: number }
+  /** Batch progress while an aggregate query streams over the file. */
+  progress?: { loaded: number; total: number }
   answer?: string
   error?: string
 }
@@ -101,10 +113,12 @@ export function ChatPanel({ data, source, fileName }: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState("")
   const [busy, setBusy] = useState(false)
+  const [streaming, setStreaming] = useState(false)
 
   const sessionRef = useRef<LanguageModelSession | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const queryAbortRef = useRef<AbortController | null>(null)
 
   const columns = data.columns
   const suggestions = useMemo(() => suggestQuestions(data.metadata.schema), [data.metadata.schema])
@@ -120,9 +134,12 @@ export function ChatPanel({ data, source, fileName }: ChatPanelProps) {
     }
   }, [])
 
-  // Destroy the on-device session when the panel goes away
+  // Destroy the on-device session when the panel goes away, and stop any
+  // in-flight streaming query (releasing its file handle).
   useEffect(() => {
     return () => {
+      queryAbortRef.current?.abort()
+      queryAbortRef.current = null
       sessionRef.current?.destroy()
       sessionRef.current = null
     }
@@ -192,19 +209,86 @@ export function ChatPanel({ data, source, fileName }: ChatPanelProps) {
     sessionRef.current = null
   }, [])
 
-  /** Run a plan (from the model or a built-in suggestion) and record the result. */
+  /** Stop an in-flight aggregate read. The file handle is released by the reader. */
+  const cancelQuery = useCallback(() => {
+    queryAbortRef.current?.abort()
+  }, [])
+
+  /**
+   * Run a plan (from the model or a built-in suggestion) and record the
+   * result. Aggregate plans stream every batch of the file through a
+   * streaming accumulator, so "total sales" covers the whole file (up to
+   * MAX_QUERY_ROWS) rather than only the rows the table has loaded. Row-mode
+   * plans still execute over the rows already loaded into the table.
+   *
+   * Returns `null` when the streaming read failed or was cancelled; in that
+   * case the assistant message carries the error and no partial result is kept.
+   * Otherwise returns the result plus the rows that actually fed it.
+   */
   const runPlan = useCallback(
-    (id: number, plan: QueryPlan, explanation?: string): QueryResult => {
-      const result = executePlan(rowsState.rows, plan, columns)
-      updateAssistant(id, {
-        status: "answering",
-        explanation,
-        sql: planToSql(plan, columns),
-        result,
-      })
-      return result
+    async (
+      id: number,
+      plan: QueryPlan,
+      explanation?: string
+    ): Promise<{ result: QueryResult; coverage: { scanned: number; total: number } } | null> => {
+      const sql = planToSql(plan, columns)
+      const normalized = normalizePlan(plan, columns)
+
+      if (normalized.aggregates.length === 0) {
+        // Row mode: use the rows the table already has.
+        const result = executePlan(rowsState.rows, normalized, columns)
+        const coverage = { scanned: rowsState.rows.length, total: rowsState.total }
+        updateAssistant(id, { status: "answering", explanation, sql, result, coverage })
+        return { result, coverage }
+      }
+
+      // Aggregate mode: stream the file through a per-group accumulator.
+      const controller = new AbortController()
+      queryAbortRef.current = controller
+      setStreaming(true)
+      updateAssistant(id, { status: "running", explanation, sql })
+
+      try {
+        const aggregator = createStreamingAggregator(normalized, columns)
+        const { totalRows, scannedRows } = await streamParquetRows(source, {
+          maxRows: MAX_QUERY_ROWS,
+          signal: controller.signal,
+          onBatch: (batch) => {
+            aggregator.addRows(batch.rows)
+          },
+          onProgress: (loaded, total) => updateAssistant(id, { progress: { loaded, total } }),
+        })
+        const result = aggregator.finish()
+        const coverage = { scanned: scannedRows, total: totalRows }
+        updateAssistant(id, {
+          status: "answering",
+          result,
+          coverage,
+          progress: undefined,
+        })
+        return { result, coverage }
+      } catch (err) {
+        const aborted = err instanceof DOMException && err.name === "AbortError"
+        const message = aborted
+          ? "The query was stopped before it could read the whole file, so no result is shown."
+          : `Reading the file for this aggregate query failed: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+        // No half-computed result: drop it and show the error.
+        updateAssistant(id, {
+          status: aborted ? "done" : "error",
+          error: message,
+          result: undefined,
+          coverage: undefined,
+          progress: undefined,
+        })
+        return null
+      } finally {
+        if (queryAbortRef.current === controller) queryAbortRef.current = null
+        setStreaming(false)
+      }
     },
-    [rowsState.rows, columns, updateAssistant]
+    [rowsState.rows, rowsState.total, columns, source, updateAssistant]
   )
 
   const ask = useCallback(
@@ -230,10 +314,13 @@ export function ChatPanel({ data, source, fileName }: ChatPanelProps) {
           if (!builtInPlan) {
             throw new Error(describeModelStatus(modelStatus))
           }
-          const result = runPlan(assistantId, builtInPlan)
+          const run = await runPlan(assistantId, builtInPlan)
+          // A cancelled/failed streaming read already set an error message;
+          // don't overwrite it with a summary of a partial result.
+          if (!run) return
           updateAssistant(assistantId, {
             status: "done",
-            answer: summarizeWithoutModel(result),
+            answer: summarizeWithoutModel(run.result, run.coverage),
           })
           return
         }
@@ -244,9 +331,9 @@ export function ChatPanel({ data, source, fileName }: ChatPanelProps) {
         let planResponse = parsePlanResponse(
           await session.prompt(text, { responseConstraint: planResponseSchema })
         )
-        let result: QueryResult
+        let run: Awaited<ReturnType<typeof runPlan>>
         try {
-          result = runPlan(assistantId, planResponse, planResponse.explanation ?? undefined)
+          run = await runPlan(assistantId, planResponse, planResponse.explanation ?? undefined)
         } catch (err) {
           if (!(err instanceof PlanError)) throw err
           // 2. One self-correction round with the validation error
@@ -256,11 +343,15 @@ export function ChatPanel({ data, source, fileName }: ChatPanelProps) {
               { responseConstraint: planResponseSchema }
             )
           )
-          result = runPlan(assistantId, planResponse, planResponse.explanation ?? undefined)
+          run = await runPlan(assistantId, planResponse, planResponse.explanation ?? undefined)
         }
 
+        // A cancelled/failed streaming read shows its own message; there is
+        // no partial result to describe.
+        if (!run) return
+
         // 3. Result → plain-language answer (streamed)
-        const answerPrompt = buildAnswerPrompt(text, result, rowsState.rows.length, rowsState.total)
+        const answerPrompt = buildAnswerPrompt(text, run.result, run.coverage.scanned, run.coverage.total)
         const answer = await promptStreamingText(session, answerPrompt, (soFar) =>
           updateAssistant(assistantId, { answer: soFar })
         )
@@ -278,10 +369,13 @@ export function ChatPanel({ data, source, fileName }: ChatPanelProps) {
         inputRef.current?.focus()
       }
     },
-    [busy, modelStatus, ensureSession, runPlan, updateAssistant, rowsState.rows.length, rowsState.total, resetSession]
+    [busy, modelStatus, ensureSession, runPlan, updateAssistant, resetSession]
   )
 
   const handleClear = useCallback(() => {
+    // Stop any aggregate query still streaming over the file.
+    queryAbortRef.current?.abort()
+    queryAbortRef.current = null
     setMessages([])
     resetSession()
   }, [resetSession])
@@ -310,6 +404,18 @@ export function ChatPanel({ data, source, fileName }: ChatPanelProps) {
             : `Loading rows… ${rowsState.loaded.toLocaleString()} / ${rowsState.total.toLocaleString()}`}
         </Badge>
         <ModelBadge status={modelStatus} progress={downloadProgress} />
+        {busy && streaming && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 text-xs"
+            onClick={cancelQuery}
+            data-testid="chat-cancel-query"
+          >
+            <X className="w-3 h-3" />
+            Stop query
+          </Button>
+        )}
         {messages.length > 0 && (
           <Button variant="ghost" size="sm" className="ml-auto h-7 gap-1 text-xs" onClick={handleClear}>
             <RotateCcw className="w-3 h-3" />
@@ -486,12 +592,16 @@ function UserBubble({ text }: { text: string }) {
 function AssistantBubble({ message }: { message: AssistantMessage }) {
   const statusLabel: Record<AssistantStatus, string | null> = {
     planning: "Thinking about how to query this…",
-    running: "Running the query…",
+    running: message.progress
+      ? `Reading the whole file… ${message.progress.loaded.toLocaleString()} / ${message.progress.total.toLocaleString()} rows`
+      : "Reading the whole file…",
     answering: message.answer ? null : "Writing the answer…",
     done: null,
     error: null,
   }
   const pending = statusLabel[message.status]
+  const coverage = message.coverage
+  const partial = coverage ? coverage.scanned < coverage.total : false
 
   return (
     <div className="flex items-start gap-2" data-testid="chat-assistant-message" data-status={message.status}>
@@ -508,6 +618,12 @@ function AssistantBubble({ message }: { message: AssistantMessage }) {
           ) : (
             <>
               {message.answer && <p className="whitespace-pre-wrap leading-relaxed">{message.answer}</p>}
+              {!message.answer && message.error && (
+                <p className="flex items-start gap-2 text-muted-foreground" data-testid="chat-coverage-note">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span className="break-words">{message.error}</span>
+                </p>
+              )}
               {pending && (
                 <p className="flex items-center gap-2 text-muted-foreground">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -518,6 +634,14 @@ function AssistantBubble({ message }: { message: AssistantMessage }) {
           )}
 
           {message.result && <ResultTable result={message.result} />}
+
+          {coverage && partial && message.result && (
+            <p className="text-[11px] text-muted-foreground" data-testid="chat-coverage">
+              {message.result.aggregated
+                ? `Aggregate covers the first ${coverage.scanned.toLocaleString()} of ${coverage.total.toLocaleString()} rows (row limit reached)`
+                : `Query ran over the ${coverage.scanned.toLocaleString()} loaded of ${coverage.total.toLocaleString()} rows`}
+            </p>
+          )}
 
           {message.sql && (
             <details className="group text-xs">
@@ -595,12 +719,20 @@ function Cell({ value }: { value: unknown }) {
 }
 
 /** Deterministic one-liner used when a suggestion runs without the model. */
-function summarizeWithoutModel(result: QueryResult): string {
+function summarizeWithoutModel(result: QueryResult, coverage: { scanned: number; total: number }): string {
+  const scope = coveragePhrase(coverage.scanned, coverage.total)
+  const suffix = scope ? ` (${scope})` : ""
   if (result.aggregated && result.rows.length === 1 && result.columns.length === 1) {
     const col = result.columns[0]
-    return `${col}: ${formatCell(result.rows[0][col])}`
+    return `${col}: ${formatCell(result.rows[0][col])}${suffix}`
   }
-  if (result.totalRows === 0) return "No rows matched."
+  if (result.totalRows === 0) return `No rows matched.${suffix}`
   const noun = result.aggregated ? "group" : "row"
-  return `${result.totalRows.toLocaleString()} ${noun}${result.totalRows === 1 ? "" : "s"} — see the table below.`
+  return `${result.totalRows.toLocaleString()} ${noun}${result.totalRows === 1 ? "" : "s"}${suffix} — see the table below.`
+}
+
+/** Short coverage phrase for the without-model summary, or "" when fully covered. */
+function coveragePhrase(scanned: number, total: number): string {
+  if (total <= 0 || scanned >= total) return ""
+  return `first ${scanned.toLocaleString()} of ${total.toLocaleString()} rows`
 }
