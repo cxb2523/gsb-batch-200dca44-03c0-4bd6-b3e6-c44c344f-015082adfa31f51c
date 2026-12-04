@@ -56,6 +56,9 @@ const CrawlPage = () => {
   const [showDebugPanel, setShowDebugPanel] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Monotonic token: discard activity responses from older requests so a slow
+  // poll can never overwrite the fresher snapshot (e.g. right at job completion).
+  const latestActivityLoadRef = useRef(0);
   
   // Advanced options
   const [headless, setHeadless] = useState(true);
@@ -94,6 +97,7 @@ const CrawlPage = () => {
   };
 
   const loadActiveCrawls = async (bypassCache = false, quiet = true) => {
+    const loadToken = ++latestActivityLoadRef.current;
     if (!quiet) {
       setListLoading(true);
     }
@@ -101,6 +105,11 @@ const CrawlPage = () => {
       const response = await axios.get('/api/crawl/activity', {
         params: bypassCache ? { _: Date.now() } : undefined,
       });
+
+      // Drop responses older than the newest in-flight load.
+      if (loadToken !== latestActivityLoadRef.current) {
+        return;
+      }
 
       const sitesData: unknown[] = Array.isArray(response.data?.sites)
         ? response.data.sites
@@ -145,11 +154,14 @@ const CrawlPage = () => {
       setRunningCrawls(running);
       setFinishedCrawls(done);
     } catch (error) {
+      if (loadToken !== latestActivityLoadRef.current) {
+        return;
+      }
       console.error('Error loading crawl lists:', error);
       setRunningCrawls([]);
       setFinishedCrawls([]);
     } finally {
-      if (!quiet) {
+      if (loadToken === latestActivityLoadRef.current && !quiet) {
         setListLoading(false);
       }
     }
@@ -608,7 +620,12 @@ const CrawlPage = () => {
                           </div>
                           <div className="mt-2 text-xs text-gray-600 dark:text-gray-400">
                             <p>Created: {formatDate(crawl.created_at)}</p>
-                            <p>Pages indexed: {crawl.page_count || 0}</p>
+                            <p>
+                              Pages indexed: {crawl.page_count || 0}
+                              {(crawl.chunk_count || 0) > 0
+                                ? ` · ${crawl.total_count || 0} rows (${crawl.chunk_count} chunks)`
+                                : ''}
+                            </p>
                           </div>
                           <div className="mt-3 flex justify-end">
                             <button
@@ -647,7 +664,12 @@ const CrawlPage = () => {
                           </div>
                           <div className="mt-2 text-xs text-gray-600 dark:text-gray-400">
                             <p>Created: {formatDate(crawl.created_at)}</p>
-                            <p>Pages: {crawl.page_count || 0}</p>
+                            <p>
+                              Pages: {crawl.page_count || 0}
+                              {(crawl.chunk_count || 0) > 0
+                                ? ` · ${crawl.total_count || 0} rows (${crawl.chunk_count} chunks)`
+                                : ''}
+                            </p>
                           </div>
                           <div className="mt-3 flex justify-end">
                             <button

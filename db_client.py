@@ -1206,6 +1206,122 @@ class SupabaseClient:
             print_error(f"Error in get_crawl_page_counts_by_site: {e}")
             return {}
 
+    _ACTIVITY_OVERVIEW_SQL = """
+        WITH latest_jobs AS (
+            SELECT DISTINCT ON (site_id)
+                id, site_id, url, status, options, crawl4ai_task_id,
+                pages_found, pages_crawled, chunks_created, error,
+                started_at, finished_at, updated_at
+            FROM crawl_jobs
+            WHERE (%(site_id)s IS NULL OR site_id = %(site_id)s)
+            ORDER BY site_id, updated_at DESC, id DESC
+        ),
+        page_counts AS (
+            SELECT
+                site_id,
+                COALESCE(SUM(CASE WHEN is_chunk IS FALSE THEN 1 ELSE 0 END), 0)::bigint
+                    AS parent_n,
+                COUNT(*)::bigint AS total_n
+            FROM crawl_pages
+            WHERE (%(site_id)s IS NULL OR site_id = %(site_id)s)
+            GROUP BY site_id
+        ),
+        site_ids AS (
+            SELECT site_id FROM latest_jobs
+            UNION
+            SELECT site_id FROM page_counts
+        )
+        SELECT
+            s.site_id,
+            parent_n,
+            total_n,
+            j.id, j.site_id AS job_site_id, j.url AS job_url, j.status,
+            j.options, j.crawl4ai_task_id,
+            j.pages_found, j.pages_crawled, j.chunks_created, j.error,
+            j.started_at, j.finished_at, j.updated_at
+        FROM site_ids s
+        LEFT JOIN page_counts p ON p.site_id = s.site_id
+        LEFT JOIN latest_jobs j ON j.site_id = s.site_id
+        ORDER BY s.site_id
+    """
+
+    @staticmethod
+    def _activity_overview_from_row(columns: List[str], row: tuple) -> Dict[str, Any]:
+        record = dict(zip(columns, row))
+        sid = int(record["site_id"])
+        parent_n = int(record["parent_n"] or 0)
+        total_n = int(record["total_n"] or 0)
+
+        job: Optional[Dict[str, Any]] = None
+        if record["id"] is not None:
+            job = {
+                "id": record["id"],
+                "site_id": record["job_site_id"],
+                "url": record["job_url"],
+                "status": record["status"],
+                "options": record["options"],
+                "crawl4ai_task_id": record["crawl4ai_task_id"],
+                "pages_found": record["pages_found"],
+                "pages_crawled": record["pages_crawled"],
+                "chunks_created": record["chunks_created"],
+                "error": record["error"],
+                "started_at": record["started_at"],
+                "finished_at": record["finished_at"],
+                "updated_at": record["updated_at"],
+            }
+            for field in ("started_at", "finished_at", "updated_at"):
+                if job.get(field) is not None and not isinstance(job[field], str):
+                    job[field] = job[field].isoformat()
+
+        status = job.get("status") if job else None
+        return {
+            "site_id": sid,
+            "overview": {
+                "status": status,
+                "is_active": bool(status in ("queued", "running")),
+                "job": job,
+                "parent_page_count": parent_n,
+                "chunk_count": max(0, total_n - parent_n),
+                "total_row_count": total_n,
+            },
+        }
+
+    def get_crawl_activity_overview_by_site(
+        self, site_id: Optional[int] = None
+    ) -> Dict[int, Dict[str, Any]]:
+        """Consistent per-site crawl activity overview from a single snapshot.
+
+        Latest crawl job and page counts are read inside one connection using a
+        single statement (CTEs share the same MVCC snapshot), so callers never
+        mix a job status from one moment with page counts from another. Pass
+        ``site_id`` to scope the read to one site; omit it for every site.
+
+        Count semantics:
+          * ``parent_page_count`` counts rows where ``is_chunk`` IS FALSE or NULL.
+          * ``total_row_count`` counts every crawl_pages row, chunks included, so
+            it is always >= parent_page_count even when chunks outnumber parents.
+          * ``chunk_count`` is the difference.
+
+        Sites without a job get ``status``/``job`` = None instead of an error;
+        sites without pages get zero counts. Only sites that already have a
+        crawl_jobs or crawl_pages row appear in the result; site rows themselves
+        are joined in by the caller (``get_all_sites`` / ``get_site_by_id``).
+        """
+        out: Dict[int, Dict[str, Any]] = {}
+        try:
+            self.ensure_runtime_schema()
+            with self._get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(self._ACTIVITY_OVERVIEW_SQL, {"site_id": site_id})
+                    columns = [d[0] for d in cur.description]
+                    for row in cur.fetchall():
+                        parsed = self._activity_overview_from_row(columns, row)
+                        out[parsed["site_id"]] = parsed["overview"]
+            return out
+        except Exception as e:
+            print_error(f"Error in get_crawl_activity_overview_by_site: {e}")
+            return {}
+
     def get_sites_due_for_refresh(self, stale_after_days: int = 30, limit: int = 5) -> List[Dict[str, Any]]:
         """Return sites without active jobs whose latest crawl activity is stale."""
         stale_after_days = max(1, int(stale_after_days))

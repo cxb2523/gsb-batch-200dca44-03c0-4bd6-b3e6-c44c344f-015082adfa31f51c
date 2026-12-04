@@ -26,6 +26,9 @@ class Site(BaseModel):
     page_count: Optional[int] = None
     last_crawled_at: Optional[str] = None
     crawl_job_status: Optional[str] = None
+    # Consistent activity overview (single snapshot); optional so older payloads still validate.
+    chunk_count: Optional[int] = None
+    total_row_count: Optional[int] = None
 
     class Config:
         arbitrary_types_allowed = True
@@ -45,34 +48,49 @@ class Site(BaseModel):
         return cls(**site_dict)
 
 
-def _enrich_site_crawl_meta(db_client: SupabaseClient, site_dict: Dict[str, Any]) -> Dict[str, Any]:
-    """Best-effort last crawl time from crawl_jobs; complements site.updated_at."""
-    site_id = site_dict["id"]
-    job = db_client.get_latest_crawl_job_by_site_id(site_id)
+def _iso_or_none(val: Any) -> Optional[str]:
+    if val is None:
+        return None
+    return val if isinstance(val, str) else str(val)
+
+
+def _apply_activity_overview(
+    site_dict: Dict[str, Any], overview: Optional[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """Merge one consistent activity snapshot (job + counts) onto a site dict.
+
+    ``overview`` comes from SupabaseClient.get_crawl_activity_overview_by_site,
+    whose job status and page counts share one database snapshot. Sites without
+    a job keep an empty status; sites without pages get zero counts.
+    """
+    overview = overview or {}
+    job = overview.get("job") or None
+    status = overview.get("status") if job else None
+    parent_n = int(overview.get("parent_page_count", 0) or 0)
+    total_n = int(overview.get("total_row_count", 0) or 0)
+
     last_crawled_at: Optional[str] = None
-    crawl_job_status: Optional[str] = None
-
-    def _iso(val: Any) -> Optional[str]:
-        if val is None:
-            return None
-        return val if isinstance(val, str) else str(val)
-
     if job:
-        st = job.get("status")
-        crawl_job_status = str(st) if st is not None else None
         fin = job.get("finished_at")
         if fin:
-            last_crawled_at = _iso(fin)
-        elif crawl_job_status in ("running", "queued"):
-            last_crawled_at = _iso(job.get("started_at")) or _iso(job.get("updated_at"))
+            last_crawled_at = _iso_or_none(fin)
+        elif status in ("running", "queued"):
+            last_crawled_at = _iso_or_none(job.get("started_at")) or _iso_or_none(
+                job.get("updated_at")
+            )
         if last_crawled_at is None:
-            last_crawled_at = _iso(job.get("updated_at")) or _iso(site_dict.get("updated_at"))
-    else:
-        last_crawled_at = _iso(site_dict.get("updated_at") or site_dict.get("created_at"))
+            last_crawled_at = _iso_or_none(job.get("updated_at"))
+    if last_crawled_at is None:
+        last_crawled_at = _iso_or_none(
+            site_dict.get("updated_at") or site_dict.get("created_at")
+        )
 
     out = dict(site_dict)
+    out["crawl_job_status"] = status
     out["last_crawled_at"] = last_crawled_at
-    out["crawl_job_status"] = crawl_job_status
+    out["page_count"] = parent_n
+    out["chunk_count"] = int(overview.get("chunk_count", max(0, total_n - parent_n)) or 0)
+    out["total_row_count"] = total_n
     return out
 
 class SiteList(BaseModel):
@@ -133,12 +151,21 @@ async def list_sites(
         db_client = SupabaseClient()
         sites = db_client.get_all_sites()
 
+        # One consistent snapshot for every site: latest job + page counts come
+        # from the same database read, so a finished crawl never pairs with
+        # pre-crawl counts.
+        overview_by_site = db_client.get_crawl_activity_overview_by_site()
+
         # Get page count for each site
         site_list = []
         for site in sites:
-            page_count = db_client.get_page_count_by_site_id(site["id"], include_chunks=include_chunks)
-            site_data = site.copy()
-            site_data["page_count"] = page_count
+            site_data = _apply_activity_overview(
+                site, overview_by_site.get(int(site["id"]))
+            )
+            if include_chunks:
+                # Legacy callers asked page_count to include chunks; the parent
+                # count remains available via total_row_count/chunk_count.
+                site_data["page_count"] = site_data["total_row_count"]
             site_list.append(Site.from_dict(site_data))
 
         return SiteList(
@@ -172,12 +199,13 @@ async def get_site(
                 detail=f"Site with ID {site_id} not found"
             )
 
-        # Get page count
-        page_count = db_client.get_page_count_by_site_id(site_id, include_chunks=include_chunks)
-
-        site_data = site.copy()
-        site_data["page_count"] = page_count
-        site_data = _enrich_site_crawl_meta(db_client, site_data)
+        # One consistent snapshot for this site: job status and page counts
+        # share the same database read, so a just-finished crawl cannot return
+        # a completed status alongside pre-crawl counts.
+        overview = db_client.get_crawl_activity_overview_by_site(site_id).get(site_id)
+        site_data = _apply_activity_overview(site, overview)
+        if include_chunks:
+            site_data["page_count"] = site_data["total_row_count"]
         return Site.from_dict(site_data)
     except HTTPException:
         raise

@@ -200,12 +200,17 @@ export interface Site {
   name: string;
   url: string;
   description: string;
+  /** Parent page count (is_chunk false/null); from the same snapshot as crawl_job_status. */
   page_count: number;
+  /** Chunk rows for the site (total rows minus parent pages). */
+  chunk_count?: number;
+  /** Total crawl_pages rows including chunks; always >= page_count. */
+  total_row_count?: number;
   created_at: string;
   updated_at?: string | null;
   /** Latest finished crawl job time, or started_at while queued/running */
   last_crawled_at?: string | null;
-  /** Latest crawl_jobs.status for this site, if any */
+  /** Latest crawl_jobs.status for this site, if any (null when the site has no jobs) */
   crawl_job_status?: string | null;
 }
 

@@ -481,21 +481,25 @@ async def crawl_activity_board():
     """
     Single response for the Crawl page: all sites with latest job + page counts.
     Avoids N+1 GET /crawl/status requests from the browser.
+
+    Job status and page counts originate from one consistent database snapshot
+    (SupabaseClient.get_crawl_activity_overview_by_site), so polling around a
+    job's terminal transition never pairs a completed status with stale counts.
     """
     try:
         db_client = SupabaseClient()
         sites = db_client.get_all_sites()
-        jobs_by_site = db_client.get_latest_crawl_job_per_site()
-        counts_by_site = db_client.get_crawl_page_counts_by_site()
+        overview_by_site = db_client.get_crawl_activity_overview_by_site()
         rows: List[Dict[str, Any]] = []
         for site in sites:
             sid = int(site["id"])
-            job = jobs_by_site.get(sid)
-            c = counts_by_site.get(sid, {"parent": 0, "total": 0})
-            parent = int(c["parent"])
-            total = int(c["total"])
-            chunk = max(0, total - parent)
-            status_val = (job.get("status") if job else None) or "completed"
+            overview = overview_by_site.get(sid) or {}
+            job = overview.get("job")
+            parent = int(overview.get("parent_page_count", 0) or 0)
+            total = int(overview.get("total_row_count", 0) or 0)
+            chunk = int(overview.get("chunk_count", max(0, total - parent)) or 0)
+            # Sites with no job have no status; the UI treats an empty value as idle.
+            status_val = overview.get("status") if job else None
             rows.append(
                 {
                     "site_id": sid,
@@ -528,10 +532,18 @@ async def crawl_status(site_id: int = Path(..., description="The ID of the site"
         if not site:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Site with ID {site_id} not found")
 
-        total_count = db_client.get_page_count_by_site_id(site_id, include_chunks=True)
-        page_count = db_client.get_page_count_by_site_id(site_id, include_chunks=False)
-        chunk_count = total_count - page_count
-        latest_job = db_client.get_latest_crawl_job_by_site_id(site_id)
+        # Single snapshot: while a job is queued/running the counts are the
+        # currently persisted values and the status is the live one — never the
+        # terminal status of a previous job paired with new counts.
+        overview = (
+            db_client.get_crawl_activity_overview_by_site(site_id).get(site_id) or {}
+        )
+        job = overview.get("job")
+        page_count = int(overview.get("parent_page_count", 0) or 0)
+        total_count = int(overview.get("total_row_count", 0) or 0)
+        chunk_count = int(
+            overview.get("chunk_count", max(0, total_count - page_count)) or 0
+        )
 
         return {
             "site_id": site_id,
@@ -540,8 +552,8 @@ async def crawl_status(site_id: int = Path(..., description="The ID of the site"
             "page_count": page_count,
             "chunk_count": chunk_count,
             "total_count": total_count,
-            "status": latest_job.get("status") if latest_job else "completed",
-            "job": latest_job,
+            "status": overview.get("status") if job else "completed",
+            "job": job,
             "created_at": site.get("created_at", ""),
             "updated_at": site.get("updated_at", ""),
             "next_steps": _next_steps(site_id),

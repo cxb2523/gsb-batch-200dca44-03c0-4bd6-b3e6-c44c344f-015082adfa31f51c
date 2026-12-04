@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Link } from 'react-router';
 import toast from 'react-hot-toast';
 import { apiService, Site } from '@/api/apiService';
@@ -83,6 +83,29 @@ function compareSites(a: Site, b: Site, sort: SitesSortOption): number {
   }
 }
 
+const ACTIVE_CRAWL_STATUSES = ['queued', 'running', 'in_progress', 'processing'];
+
+function isActiveCrawlStatus(status: string | null | undefined): boolean {
+  return ACTIVE_CRAWL_STATUSES.includes((status || '').toLowerCase());
+}
+
+function crawlStatusBadgeClass(status: string | null | undefined): string {
+  switch ((status || '').toLowerCase()) {
+    case 'completed':
+      return 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-200';
+    case 'running':
+    case 'in_progress':
+    case 'processing':
+      return 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-200';
+    case 'queued':
+      return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-200';
+    case 'failed':
+      return 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-200';
+    default:
+      return 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300';
+  }
+}
+
 const SitesPage = () => {
   const [sites, setSites] = useState<Site[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -93,6 +116,9 @@ const SitesPage = () => {
   const [deleting, setDeleting] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SitesSortOption>('created_desc');
+  // Monotonic token per loadSites call: a slow earlier response must never
+  // overwrite a fresher one (e.g. manual refresh overtaking a 10s poll).
+  const latestLoadRef = useRef(0);
 
   // Load sites on mount; poll in the background without swapping the whole page for a spinner.
   useEffect(() => {
@@ -104,17 +130,18 @@ const SitesPage = () => {
   }, []);
 
   const loadSites = async (bypassCache = false, silent = false) => {
+    const loadToken = ++latestLoadRef.current;
     if (!silent) {
       setIsLoading(true);
     }
     try {
       let sitesData;
-      
+
       if (bypassCache) {
         // Bypass cache by making a direct API call
         const response = await axios.get('/api/sites');
         console.log('Direct API response for sites (bypass cache):', response.data);
-        
+
         // Handle the response format with a sites array
         if (response.data && response.data.sites && Array.isArray(response.data.sites)) {
           sitesData = response.data.sites;
@@ -126,7 +153,13 @@ const SitesPage = () => {
         sitesData = await api.getSites();
         console.log('API wrapper response for sites:', sitesData);
       }
-      
+
+      // A newer load (manual refresh / poll) is already in flight or finished:
+      // drop this stale response so old counts can never clobber fresh ones.
+      if (loadToken !== latestLoadRef.current) {
+        return;
+      }
+
       // Debug each site's created_at field
       if (Array.isArray(sitesData)) {
         sitesData.forEach((site, index) => {
@@ -140,13 +173,16 @@ const SitesPage = () => {
         setSites([]);
       }
     } catch (error) {
+      if (loadToken !== latestLoadRef.current) {
+        return;
+      }
       console.error('Error loading sites:', error);
       if (!silent) {
         toast.error('Failed to load sites');
         setSites([]);
       }
     } finally {
-      if (!silent) {
+      if (loadToken === latestLoadRef.current && !silent) {
         setIsLoading(false);
       }
     }
@@ -409,12 +445,41 @@ const SitesPage = () => {
                   <p className="text-sm mb-4 line-clamp-2">{site.description}</p>
                 )}
 
+                {site.crawl_job_status ? (
+                  <div className="mb-3 flex items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${crawlStatusBadgeClass(
+                        site.crawl_job_status
+                      )}`}
+                    >
+                      {isActiveCrawlStatus(site.crawl_job_status) ? (
+                        <span className="h-3 w-3 animate-spin rounded-full border border-current border-r-transparent" />
+                      ) : null}
+                      {site.crawl_job_status}
+                    </span>
+                    {site.last_crawled_at ? (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        {formatDate(site.last_crawled_at)}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 <div className="flex justify-between items-center mt-auto pt-4 border-t border-gray-200 dark:border-gray-700">
-                  <div className="flex items-center">
+                  <div className="flex items-baseline gap-1">
                     <span className="text-sm font-medium">{site.page_count || 0}</span>
-                    <span className="text-xs text-gray-600 dark:text-gray-400 ml-1">
+                    <span className="text-xs text-gray-600 dark:text-gray-400">
                       {site.page_count === 1 ? 'page' : 'pages'}
                     </span>
+                    {typeof site.total_row_count === 'number' &&
+                    (site.chunk_count || 0) > 0 ? (
+                      <span
+                        className="ml-1 text-xs text-gray-500 dark:text-gray-400"
+                        title="Parent pages and total rows including chunks (same snapshot as job status)"
+                      >
+                        · {site.total_row_count} rows ({site.chunk_count} chunks)
+                      </span>
+                    ) : null}
                   </div>
 
                   <div className="text-xs text-gray-600 dark:text-gray-400">
