@@ -1,9 +1,27 @@
 ﻿#!/usr/bin/env python3
-"""ph-stocks: PSE stock snapshot + 90-day history via PSE Edge HTML/JSON."""
-import json, re, socket, sys, time
+"""ph-stocks: PSE stock snapshot + 90-day history via PSE Edge HTML/JSON.
+
+Resilience model
+----------------
+A partial fetch must never destroy already-published data. Before each run the
+previous ``stocks.json`` / ``history.json`` are read as a *baseline*.
+
+* A stock whose page fails (HTTP error, timeout, unparseable, no price) keeps
+  the baseline record for the same symbol, tagged with ``"stale": true`` and a
+  ``"stale_generated_utc"`` pointing at the run the carried value came from.
+* The index page is handled the same way.
+* Daily history is merged per symbol: candles returned this run overwrite the
+  same calendar date in the baseline; dates not returned are retained. An
+  empty/failed response can never blank an existing series.
+* If every stock fails the run exits non-zero and no output file is touched.
+* On the first run (no baseline files) behavior is unchanged: only this run's
+  results are written.
+"""
+import json, os, re, socket, sys, tempfile, time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 ROOT = Path(__file__).parent
 BASE = "https://edge.pse.com.ph"
@@ -27,7 +45,7 @@ T = [
     ("PGOLD", "Puregold Price Club, Inc.",      629, 567),
     ("RRHI",  "Robinsons Retail Holdings, Inc.",646, 589),
     ("GTCAP", "GT Capital Holdings, Inc.",      633, 572),
-    ("SECB",  "Security Bank Corporation",       32, 114),
+    ("SECB", "Security Bank Corporation",       32, 114),
     ("CBC",   "China Banking Corporation",      184, 104),
     ("MEG",   "Megaworld Corporation",          127, 215),
     ("SMC",   "San Miguel Corporation",         154, 165),
@@ -35,6 +53,20 @@ T = [
 ]
 
 DELAY = 0.6
+
+def _force_utf8_io():
+    """Make console output Unicode-safe (Windows consoles may default to GBK).
+
+    Logs contain ₱/→/⚠ characters; without this a console encoding error would
+    turn a successfully fetched quote into a spurious failure path.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):  # unusual stream (e.g. captured)
+            pass
+
+_force_utf8_io()
 
 # ─── HTML parsers (stockData.do) ───
 RF = re.compile(r"<th>\s*(?P<l>[^<]+?)\s*</th>\s*<td[^>]*>(?P<v>.*?)</td>", re.DOTALL)
@@ -132,20 +164,8 @@ def fetch(url):
     with urlopen(Request(url, headers=H), timeout=30) as r:
         return r.read().decode(r.headers.get_content_charset() or "utf-8", errors="replace")
 
-def fetch_history(cid, sid, start_date, end_date):
-    """POST to /common/DisclosureCht.ax — returns list of OHLCV dicts."""
-    url = f"{BASE}/common/DisclosureCht.ax"
-    body = json.dumps({"cmpy_id": cid, "security_id": sid,
-                        "startDate": start_date, "endDate": end_date}).encode()
-    req = Request(url, data=body, method="POST", headers={
-        **H,
-        "X-Requested-With": "XMLHttpRequest",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "Referer": f"{BASE}/companyPage/stockData.do?cmpy_id={cid}",
-    })
-    with urlopen(req, timeout=30) as r:
-        data = json.loads(r.read().decode("utf-8", errors="replace"))
+def parse_history_payload(data):
+    """Convert a DisclosureCht.ax JSON payload into compact OHLCV dicts."""
     rows = []
     for r in data.get("chartData", []):
         # CHART_DATE format: "Aug 27, 2026 00:00:00" → "2026-08-27"
@@ -163,6 +183,76 @@ def fetch_history(cid, sid, start_date, end_date):
             "v": int(r["VALUE"]),
         })
     return rows
+
+def fetch_history(cid, sid, start_date, end_date):
+    """POST to /common/DisclosureCht.ax — returns list of OHLCV dicts."""
+    url = f"{BASE}/common/DisclosureCht.ax"
+    body = json.dumps({"cmpy_id": cid, "security_id": sid,
+                        "startDate": start_date, "endDate": end_date}).encode()
+    req = Request(url, data=body, method="POST", headers={
+        **H,
+        "X-Requested-With": "XMLHttpRequest",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "Referer": f"{BASE}/companyPage/stockData.do?cmpy_id={cid}",
+    })
+    with urlopen(req, timeout=30) as r:
+        data = json.loads(r.read().decode("utf-8", errors="replace"))
+    return parse_history_payload(data)
+
+# ─── Baseline / stale helpers ───
+def load_baseline(path):
+    """Read a previous JSON output. Missing or corrupt file → {} (first run)."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+
+def mark_stale_stock(quote, baseline_generated_utc):
+    """Tag a carried-over quote so consumers can tell it is not this run's."""
+    q = dict(quote)
+    q["stale"] = True
+    q["stale_generated_utc"] = baseline_generated_utc
+    note = f"Stale — carried from {baseline_generated_utc} UTC snapshot"
+    q["note"] = note if not q.get("note") else f"{q['note']}; {note}"
+    return q
+
+def mark_stale_index(index, baseline_generated_utc):
+    """Tag a carried-over index block."""
+    idx = dict(index)
+    idx["stale"] = True
+    idx["stale_generated_utc"] = baseline_generated_utc
+    return idx
+
+def merge_history_rows(old_rows, new_rows):
+    """Merge daily candles by date; new rows win on duplicate dates.
+
+    The result is sorted ascending by date and never shrinks because the
+    caller passed an empty ``new_rows`` — baseline-only dates are retained.
+    """
+    by_date = {}
+    for row in old_rows or []:
+        if isinstance(row, dict) and row.get("d"):
+            by_date[row["d"]] = row
+    for row in new_rows or []:
+        if isinstance(row, dict) and row.get("d"):
+            by_date[row["d"]] = row  # fresh candle overrides same-date baseline
+    return [by_date[d] for d in sorted(by_date)]
+
+def atomic_write(path, text):
+    """Write text via a same-directory temp file + os.replace (crash-safe)."""
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
 
 # ─── Renderers ───
 def render_json(quotes, index, gen):
@@ -187,14 +277,26 @@ def _chg(c):
     if pct is None or amt is None: return f"{arrow} {c['change']}"
     return f"{arrow} {sign}{abs(amt):.2f} ({sign}{abs(pct):.2f}%)"
 
+def _stale_tag(q):
+    if not q.get("stale"): return ""
+    return f" ⚠️ **stale** (carried from {q.get('stale_generated_utc','?')} UTC)"
+
 def render_md(quotes, index, gen):
+    stale_n = sum(1 for q in quotes if q.get("stale"))
     L = ["# ph-stocks — Philippine Stock Exchange snapshot","",
-         f"_Last updated: **{gen}** UTC_","",
-         "_Source: [PSE Edge](https://edge.pse.com.ph) — refreshed every hour_",""]
+         f"_Last updated: **{gen}** UTC_",""]
+    if stale_n:
+        L.append(f"_⚠️ **{stale_n} row(s) could not be refreshed this run and "
+                 f"show values carried from a previous snapshot** (marked **stale**)._")
+        L.append("")
+    L += ["_Source: [PSE Edge](https://edge.pse.com.ph) — refreshed every hour_",""]
     if index:
         if index.get("market_status"):
             L.append(f"**Market status:** `{index['market_status']}`  ")
             if index.get("as_of"): L.append(f"**As of:** {index['as_of']}  ")
+            if index.get("stale"):
+                L.append(f"**⚠️ Index data stale** — carried from "
+                         f"{index.get('stale_generated_utc','?')} UTC  ")
             L.append("")
         if index.get("indices"):
             L += ["## Indices","","| Index | Value | Change | % Change |","|---|---:|---:|---:|"]
@@ -203,17 +305,26 @@ def render_md(quotes, index, gen):
                 chg = (f"{idx['change']:+,.2f}" if idx.get("change") is not None else "—")
                 pct = (f"{idx['change_pct']:+,.2f}%" if idx.get("change_pct") is not None else "—")
                 L.append(f"| {idx['name']} | {v} | {chg} | {pct} |")
+            if index.get("stale"):
+                L.append("")
+                L.append(f"_⚠️ Index figures are stale — carried from "
+                         f"{index.get('stale_generated_utc','?')} UTC._")
             L.append("")
         ms = index.get("market_summary") or {}
         if ms:
             L += ["## Market Summary","","| Metric | Value |","|---|---:|"]
             for k,v in ms.items(): L.append(f"| {k} | {_num(v)} |")
             L.append("")
-    L += ["## Stocks","",f"_Tracking {len(quotes)} Philippine blue chips._","",
+    tracking = f"_Tracking {len(quotes)} Philippine blue chips."
+    if stale_n:
+        tracking += f" **{stale_n} stale** (values carried from the previous snapshot)._"
+    else:
+        tracking += "_"
+    L += ["## Stocks","",tracking,"",
           "| Symbol | Last | Open | High | Low | Prev Close | Change | Volume | Value | Mkt Cap |",
           "|---|---:|---:|---:|---:|---:|---|---:|---:|---:|"]
     for q in sorted(quotes, key=lambda x: x["symbol"]):
-        L.append(f"| **{q['symbol']}** | {_money(q.get('last_traded_price'))} | "
+        L.append(f"| **{q['symbol']}**{_stale_tag(q)} | {_money(q.get('last_traded_price'))} | "
                  f"{_money(q.get('open'))} | {_money(q.get('high'))} | {_money(q.get('low'))} | "
                  f"{_money(q.get('previous_close'))} | {_chg(q)} | {_num(q.get('volume'))} | "
                  f"{_num(q.get('value'))} | {_num(q.get('market_cap'))} |")
@@ -222,75 +333,148 @@ def render_md(quotes, index, gen):
           "Data source: [PSE Edge](https://edge.pse.com.ph).",""]
     return "\n".join(L)
 
-def main():
-    gen = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+# ─── Orchestration ───
+def run(root=ROOT, tickers=T, fetcher=fetch, history_fetcher=fetch_history,
+        sleeper=time.sleep, now=None):
+    """One update pass. Returns a process exit code (0 ok, 1 total failure).
+
+    All side-effecting collaborators are injectable so the whole flow is
+    testable offline with local HTML/JSON fixtures.
+    """
+    root = Path(root)
+    now = now or datetime.now(timezone.utc)
+    gen = now.strftime("%Y-%m-%d %H:%M:%S")
     print(f"[info] ph-stocks update starting at {gen} UTC")
-    quotes = []; fails = []
-    for i,(sym,name,cid,sid) in enumerate(T):
+
+    # ─── Baselines from the last published run ───
+    baseline_snap = load_baseline(root / "stocks.json")
+    baseline_hist = load_baseline(root / "history.json")
+    baseline_quotes = {q.get("symbol"): q
+                       for q in baseline_snap.get("stocks", [])
+                       if isinstance(q, dict) and q.get("symbol")}
+    baseline_gen = baseline_snap.get("generated_utc")
+    baseline_index = baseline_snap.get("index")
+    print(f"[info] baseline: {len(baseline_quotes)} stocks from "
+          f"{baseline_gen or 'no baseline'}")
+
+    # ─── Stock pages ───
+    quotes = []
+    fresh_syms, stale_syms, fails = set(), [], []
+    for i, (sym, name, cid, sid) in enumerate(tickers):
         try:
-            html = fetch(f"{BASE}/companyPage/stockData.do?cmpy_id={cid}")
+            html = fetcher(f"{BASE}/companyPage/stockData.do?cmpy_id={cid}")
             q = parse(html, sym, name)
             if q.get("last_traded_price") is None:
                 if q.get("status","").lower()=="suspended" and q.get("previous_close") is not None:
                     q["last_traded_price"] = q["previous_close"]
                     q["note"] = "Suspended — showing previous close"
                     quotes.append(q)
+                    fresh_syms.add(sym)
                     print(f"[ok] {sym:6s} SUSPENDED (prev ₱{q['previous_close']:.2f})")
                 else:
-                    fails.append((sym,f"status={q.get('status')}"))
-                    print(f"[warn] {sym}: status={q.get('status')}")
+                    raise ValueError(f"no price parsed (status={q.get('status')})")
             else:
                 quotes.append(q)
+                fresh_syms.add(sym)
                 print(f"[ok] {sym:6s} -> ₱{q['last_traded_price']:.2f} "
                       f"({q.get('change','?')} {q.get('change_pct','?')}%)")
-        except (HTTPError,URLError,socket.timeout) as e:
-            fails.append((sym,str(e)))
-            print(f"[err] {sym}: {e}", file=sys.stderr)
+        except (HTTPError, URLError, socket.timeout, ValueError) as e:
+            old = baseline_quotes.get(sym)
+            if old is not None and baseline_gen:
+                quotes.append(mark_stale_stock(old, baseline_gen))
+                stale_syms.append(sym)
+                fails.append((sym, str(e)))
+                print(f"[stale] {sym:6s} fetch failed ({e}); carrying baseline "
+                      f"from {baseline_gen} UTC", file=sys.stderr)
+            else:
+                fails.append((sym, str(e)))
+                print(f"[err] {sym}: {e}", file=sys.stderr)
         except Exception as e:
-            fails.append((sym,repr(e)))
-            print(f"[err] {sym}: {e!r}", file=sys.stderr)
-        if i < len(T)-1: time.sleep(DELAY)
-    print(f"[info] fetched {len(quotes)}/{len(T)} stocks; failures: {len(fails)}")
-    for s,e in fails: print(f"        {s}: {e}")
-    if not quotes:
-        print("[fatal] no stocks", file=sys.stderr); return 1
+            old = baseline_quotes.get(sym)
+            if old is not None and baseline_gen:
+                quotes.append(mark_stale_stock(old, baseline_gen))
+                stale_syms.append(sym)
+                fails.append((sym, repr(e)))
+                print(f"[stale] {sym:6s} {e!r}; carrying baseline from "
+                      f"{baseline_gen} UTC", file=sys.stderr)
+            else:
+                fails.append((sym, repr(e)))
+                print(f"[err] {sym}: {e!r}", file=sys.stderr)
+        if i < len(tickers)-1:
+            sleeper(DELAY)
 
+    print(f"[info] fresh {len(fresh_syms)}/{len(tickers)}; stale carries "
+          f"{len(stale_syms)}; unrecoverable failures {len(fails) - len(stale_syms)}")
+    for s, e in fails:
+        print(f"        {s}: {e}")
+
+    if not fresh_syms:
+        # Nothing could be refreshed: keep every published file untouched.
+        print("[fatal] all stock fetches failed; leaving existing outputs "
+              "untouched", file=sys.stderr)
+        return 1
+
+    # ─── Index page (falls back to baseline index) ───
     print("[info] fetching index page...")
     idx = None
+    idx_stale = False
     try:
-        idx = parse_idx(fetch(f"{BASE}/index/form.do"))
-        print(f"[info] index: market={idx.get('market_status')} indices={len(idx.get('indices') or [])}")
+        idx = parse_idx(fetcher(f"{BASE}/index/form.do"))
+        if not idx.get("indices"):
+            raise ValueError("no indices parsed")
+        print(f"[info] index: market={idx.get('market_status')} "
+              f"indices={len(idx.get('indices') or [])}")
     except Exception as e:
-        print(f"[warn] index: {e}", file=sys.stderr)
+        if isinstance(baseline_index, dict) and baseline_gen:
+            idx = mark_stale_index(baseline_index, baseline_gen)
+            idx_stale = True
+            print(f"[stale] index fetch failed ({e}); carrying baseline index "
+                  f"from {baseline_gen} UTC", file=sys.stderr)
+        else:
+            print(f"[warn] index: {e}", file=sys.stderr)
 
-    # ─── History (90 days, all stocks) ───
-    end = datetime.now()
+    # ─── History: merge per symbol, per date ───
+    end = now.replace(tzinfo=None)
     start = end - timedelta(days=90)
     sd = start.strftime("%m-%d-%Y")
     ed = end.strftime("%m-%d-%Y")
     print(f"[info] fetching 90-day history ({sd} → {ed})...")
     history = {"generated_utc": gen, "stocks": {}}
-    for j,(sym,_,cid,sid) in enumerate(T):
+    baseline_series = baseline_hist.get("stocks", {})
+    if not isinstance(baseline_series, dict):
+        baseline_series = {}
+    for j, (sym, _, cid, sid) in enumerate(tickers):
+        old_rows = baseline_series.get(sym, [])
         try:
-            rows = fetch_history(cid, sid, sd, ed)
-            history["stocks"][sym] = rows
-            print(f"[hist] {sym:6s} {len(rows)} candles")
+            new_rows = history_fetcher(cid, sid, sd, ed)
+            merged = merge_history_rows(old_rows, new_rows)
+            history["stocks"][sym] = merged
+            print(f"[hist] {sym:6s} {len(new_rows)} new, {len(old_rows)} baseline "
+                  f"→ {len(merged)} merged")
         except Exception as e:
-            print(f"[warn] history {sym}: {e}", file=sys.stderr)
-            history["stocks"][sym] = []
-        if j < len(T)-1: time.sleep(DELAY)
+            # Failed history call: retain the baseline series verbatim (may be
+            # empty on first run), never overwrite it with a blank array.
+            history["stocks"][sym] = merge_history_rows(old_rows, [])
+            print(f"[warn] history {sym}: {e} — keeping {len(old_rows)} baseline "
+                  f"candles", file=sys.stderr)
+        if j < len(tickers)-1:
+            sleeper(DELAY)
 
-    # ─── Write outputs ───
-    (ROOT/"stocks.json").write_text(render_json(quotes, idx, gen), encoding="utf-8")
-    (ROOT/"stocks.md").write_text(render_md(quotes, idx, gen), encoding="utf-8")
-    history_path = ROOT/"history.json"
-    history_path.write_text(json.dumps(history, separators=(",",":")), encoding="utf-8")
-    print(f"[info] wrote stocks.json ({len(quotes)})")
-    print(f"[info] wrote stocks.md ({len(quotes)})")
-    print(f"[info] wrote history.json ({sum(len(v) for v in history['stocks'].values())} candles)")
+    # ─── Write outputs atomically ───
+    atomic_write(root / "stocks.json", render_json(quotes, idx, gen))
+    atomic_write(root / "stocks.md", render_md(quotes, idx, gen))
+    atomic_write(root / "history.json",
+                 json.dumps(history, separators=(",",":"), ensure_ascii=False))
+    print(f"[info] wrote stocks.json ({len(quotes)} quotes, "
+          f"{len(stale_syms)} stale; index {'stale' if idx_stale else 'fresh'})")
+    print(f"[info] wrote stocks.md ({len(quotes)} quotes)")
+    print(f"[info] wrote history.json "
+          f"({sum(len(v) for v in history['stocks'].values())} candles)")
     print("[ok] done")
     return 0
 
+def main():
+    return run()
+
 if __name__ == "__main__":
-    from urllib.error import HTTPError, URLError
     sys.exit(main())

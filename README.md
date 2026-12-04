@@ -27,15 +27,42 @@ and the as-of timestamp straight from PSE Edge.
 3. It also fetches the Index Summary page for PSEi + sector indices + market summary.
 4. Writes `stocks.json` and `stocks.md`, then the workflow commits any change.
 
+### Partial-failure resilience
+
+An incomplete fetch never destroys published data. Each run first reads the
+previous `stocks.json` / `history.json` as a **baseline**:
+
+- A stock whose page fails (network error, timeout, or HTML without a
+  parseable price) keeps the baseline record for the same symbol, tagged
+  `"stale": true` with `"stale_generated_utc"` set to the run the carried
+  value came from. The row also gets a human-readable `note`.
+- The index block is handled identically: a failed index fetch carries over
+  the baseline index with the same stale tags.
+- History is merged **per symbol, per date**: candles returned in the current
+  run overwrite same-date baseline candles; dates not returned are retained.
+  A failed or empty history response can never blank an existing series, and
+  duplicate dates are deduplicated (newest value wins).
+- If **every** stock fetch fails, the script exits non-zero and leaves all
+  output files untouched (writes are atomic temp-file + rename, so a crash
+  mid-write cannot truncate them either).
+- On the first run, with no baseline files present, behavior is unchanged:
+  only the current run's results are written.
+
+`stocks.md` and the `docs/` dashboard mark every carried row/index as
+**stale** (with the source snapshot timestamp), so old values cannot be
+mistaken for this hour's trades.
+
 ## Layout
 
 | File | Purpose |
 |------|---------|
 | `update.py` | Fetcher + parser + renderer. Pure Python stdlib. |
+| `tests/test_update.py` | Offline tests using local HTML/JSON fixtures (no network). |
 | `.github/workflows/update.yml` | Hourly cron + manual `workflow_dispatch` trigger. |
-| `stocks.md` | Latest snapshot (markdown). |
+| `stocks.md` | Latest snapshot (markdown); stale rows visibly marked. |
 | `stocks.json` | Latest snapshot (JSON, schema: see below). |
-| `docs/index.html` | GitHub Pages dashboard (loads `stocks.json`). |
+| `history.json` | Per-symbol daily candles, merged across runs. |
+| `docs/index.html` | GitHub Pages dashboard (loads `stocks.json`; renders stale badges). |
 | `docs/banner.svg` | README hero banner. |
 
 ## Schema (`stocks.json`)
@@ -77,6 +104,19 @@ and the as-of timestamp straight from PSE Edge.
 }
 ```
 
+### Stale fields (present only on carried-over data)
+
+| Field | Where | Meaning |
+|-------|-------|---------|
+| `stale` | stock object / `index` object | `true` when this run could not refresh the data and the previous snapshot's value is shown. |
+| `stale_generated_utc` | stock object / `index` object | The `generated_utc` of the snapshot the carried value originated from. |
+| `note` | stock object | Human-readable explanation (appended after any suspension note). |
+
+`history.json` keeps its `{"generated_utc", "stocks": {SYMBOL: [candles]}}`
+shape; each candle is `{"d": "YYYY-MM-DD", "o", "h", "l", "c", "v"}`. Merge
+key is the date string — fresh candles replace same-date baseline candles and
+all other baseline dates survive.
+
 ## Local development
 
 ```bash
@@ -87,6 +127,20 @@ cat stocks.md
 
 The script is safe to run as often as you like; each run is a ~13-second pass
 (~21 stock pages + 1 index page, 0.6s polite delay between requests).
+
+### Tests
+
+The test suite is fully offline — HTML/JSON fixtures are built locally and all
+network calls are stubbed:
+
+```bash
+python3 -m unittest discover -s tests -v
+# or: python3 tests/test_update.py
+```
+
+It covers partial stock failures with stale carry-over and markers, history
+merge/dedupe by date, first run without a baseline, index fallback, and the
+all-failures case where existing output files must not be overwritten.
 
 ## Deploy GitHub Pages site
 

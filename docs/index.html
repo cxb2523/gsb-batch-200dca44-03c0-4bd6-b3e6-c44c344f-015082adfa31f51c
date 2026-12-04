@@ -48,6 +48,16 @@
   }
   .meta .pill.open { color: var(--up); border-color: rgba(46,160,67,0.4); }
   .meta .pill.closed { color: var(--flat); }
+  .meta .pill.stale-pill { color: #d29922; border-color: rgba(210,153,34,0.5); }
+  .stale-badge {
+    display: inline-block; margin-left: 7px; padding: 1px 6px;
+    font-size: 10px; font-weight: 600; letter-spacing: 0.6px;
+    color: #d29922; border: 1px solid rgba(210,153,34,0.55);
+    border-radius: 3px; vertical-align: 1px; white-space: nowrap;
+  }
+  tbody tr.row-stale { opacity: 0.72; }
+  tbody tr.row-stale td.sym { color: #d29922; }
+  .stale-note { color: #d29922 !important; font-style: normal; }
   .lede { margin-top: 14px; color: var(--fg-dim); font-size: 13px; max-width: 60ch; }
 
   section { margin-bottom: 40px; }
@@ -165,6 +175,7 @@
     <div class="meta">
       <span id="updated">loading…</span>
       <span id="status" class="pill">…</span>
+      <span id="stale-pill" class="pill stale-pill" style="display:none" title="Some rows could not be refreshed and show values carried from an earlier snapshot"></span>
     </div>
   </div>
   <div class="lede">Live snapshot of 21 PSE blue chips, refreshed every hour. Source: PSE Edge.</div>
@@ -189,7 +200,7 @@
 
 <div class="two-col">
   <section>
-    <div class="section-head"><h2>Sector Indices</h2><span class="note">PSE Edge · last close</span></div>
+    <div class="section-head"><h2>Sector Indices</h2><span class="note" id="idx-note">PSE Edge · last close</span></div>
     <table><thead><tr><th>Index</th><th>Value</th><th>Change</th><th>%</th></tr></thead>
       <tbody id="idx-body"></tbody>
     </table>
@@ -384,14 +395,23 @@ function render(d) {
   $('updated').textContent = d.generated_utc || '—';
   $('gen-utc').textContent = d.generated_utc || '—';
   if (d.index) {
+    const idxStale = !!d.index.stale;
     $('as-of').textContent = d.index.as_of || '—';
     const s = $('status');
-    s.textContent = (d.index.market_status || '—').toUpperCase();
-    s.className = 'pill ' + (d.index.market_status === 'Open' ? 'open' : 'closed');
+    s.textContent = (d.index.market_status || '—').toUpperCase() + (idxStale ? ' · STALE' : '');
+    s.className = 'pill ' + (idxStale ? 'stale-pill' : (d.index.market_status === 'Open' ? 'open' : 'closed'));
+    const idxNote = $('idx-note');
+    if (idxNote) {
+      idxNote.textContent = idxStale
+        ? `⚠️ stale index — carried from ${d.index.stale_generated_utc || 'earlier'} UTC snapshot`
+        : 'PSE Edge · last close';
+      idxNote.classList.toggle('stale-note', idxStale);
+    }
 
     const psei = (d.index.indices || []).find(i => /PSEi/i.test(i.name));
     if (psei) {
-      $('hero-value').textContent = nf(psei.value);
+      $('hero-value').innerHTML = nf(psei.value) +
+        (idxStale ? ` <span class="stale-badge" title="Index fetch failed; showing ${d.index.stale_generated_utc || 'earlier'} UTC snapshot">STALE</span>` : '');
       const cls = dirCls(psei.change_pct);
       $('hero-change').innerHTML =
         `<span class="${cls}">${sign(psei.change)}${nf(Math.abs(psei.change || 0))}  ${sign(psei.change_pct)}${Math.abs(psei.change_pct || 0).toFixed(2)}%</span>`;
@@ -421,23 +441,38 @@ function render(d) {
   }
 
   const stocks = QUOTES.slice().sort((a,b) => a.symbol.localeCompare(b.symbol));
-  $('stock-count').textContent = stocks.length + ' symbols · click any row → 90-day chart';
+  const staleCount = stocks.filter(q => q.stale).length;
+  const stalePill = $('stale-pill');
+  if (stalePill) {
+    stalePill.style.display = staleCount ? 'inline-block' : 'none';
+    stalePill.textContent = staleCount + ' STALE';
+    stalePill.title = staleCount
+      ? stocks.filter(q => q.stale).map(q => `${q.symbol}: carried from ${q.stale_generated_utc || 'earlier'} UTC`).join('\n')
+      : '';
+  }
+  $('stock-count').textContent = stocks.length + ' symbols'
+    + (staleCount ? ` · ${staleCount} stale (carried from an earlier snapshot)` : '')
+    + ' · click any row → 90-day chart';
   $('stocks-body').innerHTML = stocks.map(q => {
     const ch = fmtChg(q);
     const suspended = q.status && /suspend/i.test(q.status);
+    const stale = !!q.stale;
+    const staleBadge = stale
+      ? `<span class="stale-badge" title="This run could not refresh ${q.symbol}; showing the ${q.stale_generated_utc || 'earlier'} UTC snapshot">STALE</span>`
+      : '';
     const logo = q.logo_url
       ? `<img src="${q.logo_url}" alt="" class="logo" loading="lazy" onerror="this.style.display='none'">`
       : '';
     const cdl = suspended ? '<span class="note">—</span>' : candleSvg(q.open, q.high, q.low, q.last_traded_price);
-    return `<tr data-sym="${q.symbol}" style="cursor:pointer">
-      <td class="sym">${logo}${q.symbol}</td>
+    return `<tr data-sym="${q.symbol}" class="${stale ? 'row-stale' : ''}" style="cursor:pointer">
+      <td class="sym">${logo}${q.symbol}${staleBadge}</td>
       <td>${nf(q.last_traded_price)}</td>
       <td>${nf(q.open)}</td>
       <td>${nf(q.high)}</td>
       <td>${nf(q.low)}</td>
       <td>${nf(q.previous_close)}</td>
       <td class="day">${cdl}</td>
-      <td class="${ch.cls}">${ch.text}${suspended ? ' <span class="note">(suspended)</span>' : ''}</td>
+      <td class="${ch.cls}">${ch.text}${suspended ? ' <span class="note">(suspended)</span>' : ''}${stale ? ' <span class="note stale-note">(old value)</span>' : ''}</td>
       <td class="muted">${compact(q.volume)}</td>
       <td class="muted">${compact(q.market_cap)}</td>
       <td class="chart-btn"><button data-sym="${q.symbol}" title="Show chart">chart</button></td>
@@ -474,7 +509,8 @@ function openChart(sym) {
     $('m-change').textContent = '—';
     $('m-chart').innerHTML = '<div class="empty" style="padding:60px 0;text-align:center;color:var(--fg-mute)">No history available</div>';
   }
-  $('m-foot').textContent = `${rows.length} trading days · ${q && q.as_of ? 'last close ' + q.as_of : ''} · data via PSE Edge`;
+  $('m-foot').textContent = `${rows.length} trading days · ${q && q.as_of ? 'last close ' + q.as_of : ''} · data via PSE Edge`
+    + (q && q.stale ? ` · STALE quote carried from ${q.stale_generated_utc || 'an earlier'} UTC snapshot` : '');
   $('modal').classList.add('open');
 }
 
