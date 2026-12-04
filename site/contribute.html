@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="了解 FtShare 金融数据服务，参考真实看板，通过 GitHub 提交可复现的金融研究案例。">
+  <title>提交金融案例 · FtShare</title>
+  <link rel="stylesheet" href="/library/contribute.css">
+</head>
+<body>
+  <main class="contribution-page" id="main">
+    <header class="community-intro">
+      <section class="intro-copy" aria-labelledby="about-title">
+        <h2 id="about-title"><a href="https://ftai.chat/ftshare?utm_source=ftshare_fincase&amp;utm_medium=referral&amp;utm_campaign=ftshare-ecosystem">FtShare 金融数据服务 <span aria-hidden="true">↗</span></a></h2>
+        <p class="intro-description">用股票、指数和 ETF 的行情、成交与份额数据研究市场。你可以在 Python 脚本里查询，也可以让 AI 助手调用同一套数据。</p>
+        <ul class="access-list" aria-label="数据接入方式">
+          <li><a href="https://github.com/FTShare-Lab/FTShare-python-sdk?utm_source=ftshare_fincase&amp;utm_medium=referral&amp;utm_campaign=ftshare-ecosystem">Python SDK</a></li>
+          <li><a href="https://github.com/FTShare-Lab/FTShare-MCP?utm_source=ftshare_fincase&amp;utm_medium=referral&amp;utm_campaign=ftshare-ecosystem">MCP</a></li>
+          <li><a href="https://github.com/FTShare-Lab/FTShare-skill?utm_source=ftshare_fincase&amp;utm_medium=referral&amp;utm_campaign=ftshare-ecosystem">Agent Skills</a></li>
+        </ul>
+        <a class="docs-link" href="https://market.ft.tech/gateway/doc/p/pb8eizu3?utm_source=ftshare_fincase&amp;utm_medium=referral&amp;utm_campaign=ftshare-ecosystem">查阅数据文档 <span aria-hidden="true">↗</span></a>
+      </section>
+      <div class="submit-panel">
+        <p class="section-label">开源社区</p>
+        <h1>提交金融案例</h1>
+        <p>把你的研究问题、看板源码和复现方法分享给社区。</p>
+        <div class="repo-actions">
+          <a class="repo-home" href="<!-- REPOSITORY -->">查看官方仓库 <span aria-hidden="true">↗</span></a>
+          <a class="repo-fork" href="<!-- REPOSITORY -->/fork">Fork 官方仓库 <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </header>
+
+    <section class="community-section" aria-labelledby="case-index-title">
+      <div class="section-heading"><h2 id="case-index-title">案例参考</h2></div>
+      <div class="case-index">
+        <a href="/etf/"><strong>ETF 成交与申赎</strong><span>成交放量时，基金份额也在增加吗？</span></a>
+        <a href="/vix/"><strong>VIX 波动与资金</strong><span>恐慌指数上升时，ETF 价格如何变化？</span></a>
+        <a href="/cases/berkshire-13f/"><strong>巴菲特持仓跟踪</strong><span>伯克希尔的重仓股如何更替？</span></a>
+        <a href="/cases/sector-flow/"><strong>板块资金动向</strong><span>盘中资金流向了哪些板块？</span></a>
+      </div>
+    </section>
+
+    <section id="prepare" class="community-section" aria-labelledby="prepare-title">
+      <div class="section-heading"><h2 id="prepare-title">提交步骤</h2><a href="<!-- REPOSITORY -->/blob/main/CONTRIBUTING.md">完整贡献指南 <span aria-hidden="true">↗</span></a></div>
+      <div>
+        <ol class="submit-steps">
+          <li><h3>创建分支</h3><p>Fork 官方仓库，在自己的副本中新建分支，把案例放到 <code>cases/&lt;案例标识&gt;/</code>。</p></li>
+          <li><h3>让别人能复现你的分析</h3><p>在 README 中注明作者署名、研究问题、数据来源、接口名称和计算口径，附上运行步骤及截图或测试结果。</p></li>
+          <li><h3>提交 Pull Request</h3><p>推送分支后，在 GitHub 选择跨 Fork 比较，目标分支选官方仓库的 <code>test</code>。</p><a href="<!-- REPOSITORY -->/compare/test...test?expand=1">在 GitHub 发起 PR <span aria-hidden="true">↗</span></a></li>
+        </ol>
+        <p class="review-note">维护者核对数据来源和展示效果后，合并通过的案例会收入侧栏，并保留作者署名。</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

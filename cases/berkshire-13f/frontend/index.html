@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="伯克希尔·哈撒韦 13F 持仓收益估算、季度持仓明细与申报变动">
+<title>巴菲特持仓跟踪 · FtShare</title>
+
+<style>
+  :root {
+    --page: #f9f9f7;
+    --surface: #fcfcfb;
+    --ink-1: #0b0b0b;
+    --ink-2: #52514e;
+    --muted: #898781;
+    --grid: #e1e0d9;
+    --axis: #c3c2b7;
+    --border: rgba(11, 11, 11, .10);
+    --wash: rgba(11, 11, 11, .035);
+    --series-1: #2a78d6;
+    --series-2: #eb6834;
+    --series-3: #1baf7a;
+    --up: #006300;
+    --down: #d03b3b;
+    --band: rgba(42, 120, 214, .08);
+    --meter-track: rgba(42, 120, 214, .13);
+    --chip-buy: rgba(0, 99, 0, .08);
+    --chip-sell: rgba(208, 59, 59, .08);
+    --shadow: 0 1px 2px rgba(11, 11, 11, .04), 0 10px 30px rgba(11, 11, 11, .05);
+    --font: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { background: var(--page); }
+  body { margin: 0; background: var(--page); color: var(--ink-1); font: 14px/1.55 var(--font); -webkit-font-smoothing: antialiased; }
+  button, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--series-1); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+  .num, td.num, th.num { font-variant-numeric: tabular-nums; text-align: right; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 26px 28px 56px; }
+  .top { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+  .top img { height: 30px; width: auto; border-radius: 6px; }
+  .top h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: .01em; }
+  .top .sub { margin: 2px 0 0; color: var(--ink-2); font-size: 13px; }
+  .top .spacer { flex: 1; }
+  .ghost { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 6px 12px; color: var(--ink-2); font-size: 13px; white-space: nowrap; }
+  .ghost:hover { background: var(--wash); color: var(--ink-1); }
+  .ghost[aria-pressed="true"] { color: var(--ink-1); border-color: var(--axis); }
+
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; }
+  .filters .label { color: var(--ink-2); font-size: 13px; margin-right: 2px; }
+  .seg { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+  .seg button { border: 0; background: transparent; border-radius: 7px; padding: 5px 12px; color: var(--ink-2); font-size: 13px; }
+  .seg button:hover { background: var(--wash); color: var(--ink-1); }
+  .seg button[aria-pressed="true"] { background: var(--page); color: var(--ink-1); font-weight: 600; box-shadow: inset 0 0 0 1px var(--border); }
+  select { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 6px 30px 6px 12px; min-width: 210px; font-size: 14px; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); }
+  section.card + section.card { margin-top: 16px; }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 18px 22px 0; }
+  .card-head h2, .card-head h3 { margin: 0; font-size: 16px; font-weight: 650; }
+  .card-head .sub { margin: 3px 0 0; color: var(--ink-2); font-size: 13px; }
+  .card-body { padding: 14px 22px 20px; }
+
+  .kpis { display: grid; grid-template-columns: 1.5fr repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .tile { padding: 16px 18px; }
+  .tile .label { display: flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 13px; }
+  .tile .value { margin-top: 6px; font-size: 26px; font-weight: 620; line-height: 1.15; letter-spacing: -.01em; white-space: nowrap; }
+  .tile .value.compact { font-size: 22px; }
+  .tile .note { margin-top: 5px; color: var(--muted); font-size: 12px; }
+  .tile.hero .value { font-size: 52px; font-weight: 650; letter-spacing: -.025em; line-height: 1.02; margin-top: 8px; }
+  .tile.hero .note { font-size: 13px; color: var(--ink-2); }
+  .key { display: inline-block; width: 14px; height: 2px; border-radius: 2px; flex: none; }
+  .up { color: var(--up); }
+  .down { color: var(--down); }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; padding: 12px 22px 0; color: var(--ink-2); font-size: 13px; }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .chart { position: relative; padding: 6px 10px 0 4px; }
+  .chart svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+  .chart svg:focus { outline: none; }
+  .chart svg:focus-visible { outline: 2px solid var(--series-1); outline-offset: -2px; border-radius: 8px; }
+  .chart text { font-family: var(--font); font-size: 12px; }
+  .tooltip { position: absolute; z-index: 5; min-width: 190px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 28px rgba(0, 0, 0, .12); pointer-events: none; font-size: 13px; }
+  .tooltip .tt-head { color: var(--ink-2); font-size: 12px; margin-bottom: 6px; }
+  .tooltip .tt-row { display: flex; align-items: center; gap: 8px; line-height: 1.75; }
+  .tooltip .tt-row strong { font-variant-numeric: tabular-nums; min-width: 64px; }
+  .tooltip .tt-row span.name { color: var(--ink-2); }
+  .chart-foot { margin: 0; padding: 6px 22px 16px; color: var(--muted); font-size: 12px; }
+  .table-wrap { overflow-x: auto; }
+  .chart-table { padding: 8px 22px 18px; }
+
+  .quarter-head { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+
+  .moves-summary { margin: 16px 0 0; color: var(--ink-2); font-size: 13px; }
+  .moves-summary strong { color: var(--ink-1); font-weight: 600; }
+  .thinking { margin: 0; max-width: 80ch; font-size: 15px; line-height: 1.9; color: var(--ink-1); }
+  .thinking.missing { color: var(--muted); font-size: 14px; }
+  details.moves-details { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--grid); }
+  details.moves-details summary { cursor: pointer; color: var(--ink-2); font-size: 13px; list-style: none; width: fit-content; }
+  details.moves-details summary::-webkit-details-marker { display: none; }
+  details.moves-details summary::before { content: "▸ "; color: var(--muted); }
+  details.moves-details[open] summary::before { content: "▾ "; }
+  details.moves-details summary:hover { color: var(--ink-1); }
+  details.moves-details .move-list { margin-top: 6px; }
+  .move-list { list-style: none; margin: 0; padding: 0; }
+  .move { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--grid); }
+  .move:first-child { border-top: 0; padding-top: 4px; }
+  .chip { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--ink-1); }
+  .chip.buy { background: var(--chip-buy); }
+  .chip.sell { background: var(--chip-sell); }
+  .chip .icon { font-size: 10px; }
+  .chip.buy .icon { color: var(--up); }
+  .chip.sell .icon { color: var(--down); }
+  .move-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .move-title .name { font-weight: 600; }
+  .ticker { color: var(--muted); font-size: 12px; }
+  .amount { color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .tag { display: inline-block; padding: 0 7px; border: 1px solid var(--border); border-radius: 6px; color: var(--ink-2); font-size: 12px; line-height: 20px; }
+  .excerpt { margin: 6px 0 0; color: var(--ink-1); }
+  .source, .move-note { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+  .empty { margin: 4px 0 0; color: var(--muted); }
+  .more { margin-top: 10px; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid var(--grid); text-align: left; vertical-align: middle; white-space: nowrap; }
+  th { color: var(--muted); font-size: 12px; font-weight: 600; }
+  th button { border: 0; background: none; padding: 0; color: inherit; font-weight: inherit; }
+  th button:hover { color: var(--ink-1); }
+  th[aria-sort="ascending"] button::after { content: " ↑"; }
+  th[aria-sort="descending"] button::after { content: " ↓"; }
+  tbody tr:hover td { background: var(--wash); }
+  td.rank { color: var(--muted); width: 36px; font-variant-numeric: tabular-nums; }
+  td.company .name { font-weight: 600; }
+  td.company .ticker { margin-left: 8px; }
+  .meter-cell { display: flex; align-items: center; gap: 10px; min-width: 190px; }
+  .meter { flex: 1; height: 8px; border-radius: 999px; background: var(--meter-track); overflow: hidden; }
+  .meter span { display: block; height: 100%; border-radius: 999px; background: var(--series-1); }
+  .meter-cell .num { width: 56px; }
+  .holdings-foot { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
+
+  footer { margin-top: 28px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+  footer p { margin: 0 0 4px; }
+
+  @media (max-width: 1080px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpis .hero { grid-column: 1 / -1; }
+    .quarter-head { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 560px) {
+    .wrap { padding: 18px 14px 40px; }
+    .kpis, .quarter-head { grid-template-columns: 1fr; }
+    .tile.hero .value { font-size: 44px; }
+    .move { grid-template-columns: 1fr; gap: 6px; }
+    select { min-width: 0; flex: 1; }
+  }
+:root{--page:#f3f5f7;--surface:#fff;--ink-1:#142c40;--ink-2:#465c6a;--muted:#526775;--series-1:#007e83;--series-2:#94502b;--grid:#dee5e8;--band:#e7f1f1;--axis:#9daeb6;--border:#d2dde2;--shadow:none}
+.wrap{max-width:1510px;padding:34px clamp(16px,3.6vw,68px) 52px}
+.mast{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 0 24px}
+.mast h1{font-size:clamp(32px,3.1vw,48px);line-height:1.22;margin:6px 0 0;letter-spacing:-.035em}
+.mast p{font-size:13px;color:var(--muted);margin:0 0 4px}
+.spread{display:grid;grid-template-columns:minmax(0,2.25fr) minmax(280px,1fr);gap:16px;align-items:stretch}
+.performance,.position{min-width:0;border-radius:16px;padding:24px clamp(18px,2vw,32px)}
+.performance{background:var(--surface);border:1px solid var(--border)}
+.panel-title,.q-tools,.plot-title,.rank-label{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.panel-title h2,.position h2{font-size:21px;margin:0;letter-spacing:-.025em}.seg{border:0;background:#eef2f4;padding:3px}.seg button{font-size:12px;padding:5px 9px}.seg button[aria-pressed=true]{background:#fff;box-shadow:0 1px 4px #1c364624}
+#kpis{display:flex;gap:clamp(18px,3.5vw,60px);margin:25px 0 19px}
+.return-metric{min-width:0}.return-metric strong,.return-metric small{display:block}
+.return-metric strong,#concentration{font-family:Georgia,'Times New Roman',serif;font-weight:400;line-height:1.08;font-variant-numeric:lining-nums tabular-nums}
+.return-metric strong{font-size:clamp(32px,3.2vw,49px);letter-spacing:-.045em;margin:4px 0 5px}
+.portfolio{color:var(--series-1)}.brkb{color:var(--series-2)}
+.series-label{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:650}.series-label:before{content:'';width:21px;border-top:3px solid}.brkb .series-label:before{border-top-style:dashed}
+.return-metric small,.plot-title,.chart-foot{color:var(--muted);font-size:12px}
+.plot-title{border-top:1px solid var(--grid);padding:12px 0 8px}.plot-title .ghost{font-size:12px;padding:3px 9px}
+.chart{padding:0}.chart-foot{margin:10px 0 0;padding:0;color:var(--ink-2)}.chart-table{padding:0;max-height:276px}
+.position{background:#173949;color:#f8fbfc;display:flex;flex-direction:column}
+.q-tools{border-bottom:1px solid #46616d;padding-bottom:14px;margin-bottom:18px}
+.q-tools select,.q-tools button{border:1px solid #66818b;background:#173949;color:#fff;min-width:0;border-radius:6px;line-height:1.4}
+.q-tools select{padding:5px 7px;font-size:13px}.q-tools button{width:30px;height:29px;font:18px/1 system-ui}.q-tools button:disabled{opacity:.4}.q-tools div{display:flex;gap:5px}
+.position h2{font-size:18px}.ratio-caption{font-size:12px;color:#c1d1d6}
+#concentration{display:block;font-size:clamp(42px,3.8vw,59px);margin:4px 0}
+#rank-bars{margin-top:15px;display:grid;gap:11px;flex:1}
+.rank-label{gap:6px;font-variant-numeric:tabular-nums}.rank-label b{font-size:14px}.rank-label small{font-size:11px;color:#c1d1d6}.rank-label strong{margin-left:auto;font-size:14px}
+.rank-track{height:6px;background:#365663;margin-top:5px;overflow:hidden;border-radius:3px}.rank-fill{display:block;height:100%;background:#78d1c5;border-radius:3px}
+#rank-caption{margin:15px 0 0;font-size:12px;color:#c1d1d6}
+.quarter-details{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:24px 0 18px;padding:17px 0;border-block:1px solid var(--border)}
+.quarter-details div{padding:0 22px;border-left:1px solid var(--border)}.quarter-details div:first-child{border:0;padding-left:2px}
+.quarter-details small,.quarter-details strong{display:block}.quarter-details small{color:var(--muted);font-size:12px}.quarter-details strong{font-size:19px;margin-top:2px}
+.card{border-radius:12px;box-shadow:none}.card-head h3,.card-head h2{font-size:20px}.thinking{max-width:84ch}.table-wrap{max-width:100%}
+@media(max-width:960px){.spread{grid-template-columns:minmax(0,1.75fr) minmax(255px,1fr)}.panel-title{align-items:flex-start;flex-wrap:wrap}.wrap{padding-inline:18px}.chart text{font-size:11px}}
+@media(max-width:760px){.mast{display:block;margin-bottom:18px}.mast p{margin-top:9px}.spread{grid-template-columns:minmax(0,1fr)}.performance,.position{padding:18px}.quarter-details{grid-template-columns:1fr 1fr;gap:14px}.quarter-details div:nth-child(odd){border:0;padding-left:2px}.position{display:grid;grid-template-columns:minmax(115px,1fr) minmax(0,1.5fr);column-gap:22px}.q-tools,#rank-caption{grid-column:1/-1}.position h2,#concentration,.ratio-caption{grid-column:1}.position h2{align-self:end}#rank-bars{grid-column:2;grid-row:2/6;margin:0;gap:8px}.ratio-caption{align-self:start}#concentration{align-self:center;font-size:42px}.q-tools select{flex:none}}
+@media(max-width:420px){.wrap{padding:18px 10px 32px}.performance,.position{padding:14px}.panel-title h2{font-size:18px}.seg button{padding:4px 6px}#kpis{gap:16px;margin:16px 0}.return-metric small{font-size:10px}.return-metric strong{font-size:33px}.mast p,.plot-title{font-size:11px}.position{column-gap:13px}.card-head,.card-body{padding-inline:14px}}
+
+.chart-foot{white-space:nowrap;overflow-x:auto;max-width:100%;line-height:1.7}
+.chart-foot b{font-weight:600}.note-short{display:none}.performance{container-type:inline-size}
+@container(max-width:540px){.note-full{display:none}.note-short{display:inline}}
+.chart-guide{display:flex;align-items:center;gap:5px;color:var(--ink-2);font-size:12px;margin:0 0 7px}.chart-guide svg{color:var(--series-1);flex:none}
+.report-nav{display:flex;gap:clamp(12px,2.2vw,32px);border-bottom:1px solid var(--border);margin:0 0 14px}
+.report-nav button{scroll-margin-top:80px;appearance:none;border:0;border-bottom:3px solid transparent;background:transparent;padding:10px 3px;color:var(--ink-2);min-height:44px;font-weight:600}.report-nav button[aria-selected=true]{color:var(--series-1);border-color:currentColor}
+.report-panel .thinking p{margin:0 0 .7em}.report-panel .thinking p:last-child{margin-bottom:0}
+.research-note{border-left:3px solid #a5cec9;padding-left:16px;margin:18px 0 4px}.research-note h4{margin:0 0 6px;color:var(--ink-2);font-size:13px}
+.report-panel .moves-summary{margin-top:0}.report-panel .moves-details summary{padding-block:7px}
+#footer{border-top:1px solid var(--border);padding-top:18px;margin-top:24px}#footer h2{display:inline;font-size:17px;color:var(--ink-1)}#footer .credit{display:inline-block;margin-left:18px;font-size:13px}
+.source-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 36px;margin:16px 0 0}.source-grid dt{font-weight:650;color:var(--ink-1)}.source-grid dd{margin:2px 0 0;max-width:72ch;line-height:1.75}
+@media(max-width:640px){.source-grid{grid-template-columns:1fr}.report-nav{justify-content:space-around}}
+
+.chart-guide{justify-content:space-between;gap:8px;min-height:36px;padding:2px 0;margin:0 0 4px}
+.move-filters button{border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--series-1);font-size:12px;line-height:1.3;padding:7px 10px;cursor:pointer}
+.chart-guide.playing #guide-message{color:#00666c;font-weight:600}
+.demo-cursor{animation:demo-tap .95s ease-out both;fill:#173c4a;stroke:white;stroke-width:1.8;stroke-linejoin:round}
+.demo-ripple{fill:none;stroke:#007e83;stroke-width:2;animation:demo-ring 1s .75s ease-out both}
+@keyframes demo-tap{from{opacity:0;transform:translate(33px,-23px)}65%{opacity:1;transform:translate(0,0)}83%{transform:scale(.86)}to{transform:scale(1)}}
+@keyframes demo-ring{from{opacity:0;transform:scale(.45)}20%{opacity:1}to{opacity:0;transform:scale(2.3)}}
+.position.demo-preview{outline:3px solid #57bcb6;outline-offset:3px}
+.report-layout{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(270px,1fr);gap:clamp(20px,4vw,54px);align-items:start}
+.report-layout h4,.year-head label{font-size:14px;margin:0 0 12px;font-weight:650;color:var(--ink-1)}
+.report-index{min-width:0;border-inline-start:1px solid var(--border);padding-inline-start:clamp(16px,2.5vw,34px)}
+.report-panel:not([hidden]),.company-row[open] .move-body{animation:report-in .18s ease-out}
+@keyframes report-in{from{opacity:.65}to{opacity:1}}
+.year-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}.year-head label{margin:0}
+#history-quarters{max-height:min(48vh,24rem);overflow-y:auto;padding:3px}
+.year-head select{border:1px solid var(--border);border-radius:6px;padding:6px 9px;background:white;color:var(--ink-1);font:inherit;font-size:13px}
+.quarter-link,.company-row summary{width:100%;display:flex;min-height:45px;align-items:center;gap:10px;text-align:left;padding:8px 2px;font:inherit;font-size:13px;border:0;border-bottom:1px solid var(--grid);border-radius:0;background:transparent;color:var(--ink-1);cursor:pointer}
+.quarter-link b{font-variant-numeric:tabular-nums}.quarter-link span,.company-row .amount{margin-left:auto;text-align:right;color:var(--ink-2)}
+.quarter-link::after{content:'→';color:var(--series-1)}.quarter-link:hover,.company-row summary:hover{background:var(--band)}
+.company-row summary{list-style:none}.company-row summary::-webkit-details-marker{display:none}.company-row summary::after{content:'＋';color:var(--series-1)}.company-row[open] summary::after{content:'−'}
+.move-body{padding:10px;background:#f4f8f8;line-height:1.65;font-size:13px}.move-body .tag{margin:2px 5px 3px 0}.move-body a{text-decoration:underline}
+.move-filters{display:flex;gap:5px;flex-wrap:wrap;margin:0 0 8px}.move-filters button[aria-pressed=true]{background:#17434c;border-color:#17434c;color:white}
+#overview .overview-section + .overview-section{margin-top:15px}#overview .overview-section h4{margin:0 0 4px;color:#00666c}
+@media(max-width:760px){.report-layout{grid-template-columns:minmax(0,1fr);gap:18px}.report-index{padding:15px 0 0;border:0;border-top:1px solid var(--border)}#overview-card .report-index{grid-row:1;border:0;border-bottom:1px solid var(--border);padding:0 0 10px}.company-row summary{gap:7px}}
+@media(prefers-reduced-motion:reduce){.demo-cursor,.demo-ripple,.report-panel:not([hidden]),.company-row[open] .move-body{animation:none}.demo-ripple{opacity:0}}
+.filing-heading h2{margin:0;line-height:1.35}
+.filing-heading #rank-caption{margin:4px 0 9px;font-size:12px}
+.return-basis{display:block;padding-top:5px;margin-top:5px;border-top:1px solid var(--grid);color:var(--ink-2)}
+.company-mention{display:inline;padding:0;border:0;background:transparent;color:#00696f;font:inherit;text-decoration:underline;text-decoration-color:#78aaa9;text-underline-offset:3px;cursor:pointer}
+.company-mention:hover,.company-mention:focus-visible{text-decoration-color:currentColor}
+.company-row summary{scroll-margin-block:18px}
+@media(max-width:760px){.filing-heading{grid-column:1;align-self:end}.filing-heading h2{font-size:16px}}
+#try-date{position:absolute;z-index:4;transform:translate(-50%,calc(-100% - 9px));border:1px solid #00696f;border-radius:6px;background:#07575c;color:white;padding:6px 11px;font:600 12px/1.4 var(--font);pointer-events:none;white-space:nowrap}
+#try-date::before,#try-date::after{content:"";position:absolute;left:50%;background:#07575c}
+#try-date::before{width:2px;height:9px;top:100%;transform:translateX(-50%)}
+#try-date::after{width:6px;height:6px;top:calc(100% + 9px);transform:translate(-50%,-50%);border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px #07575c}
+.mast{flex-wrap:wrap;row-gap:8px}
+.mast .board-intro a{color:#00696f;text-decoration:underline;text-underline-offset:3px}.mast .board-intro{flex-basis:100%;margin:0;font-size:14px;line-height:1.7;color:var(--ink-2)}
+.increase,.chip.buy,.chip.buy .icon{color:#176637}
+.decrease,.chip.sell,.chip.sell .icon{color:#a63636}
+.move-filters button[aria-pressed=true] .increase{color:#a8f2bf}
+.move-filters button[aria-pressed=true] .decrease{color:#ffbaba}
+@media(max-width:760px){.mast .board-intro{margin-top:8px;font-size:13px}}
+.mast-identity{display:flex;align-items:center;gap:14px;min-width:0}.mast-identity img{flex:none;object-fit:cover;object-position:50% 30%;border-radius:50%;box-shadow:0 0 0 1px var(--border)}.mast-divider{color:var(--axis)}
+@media(max-width:600px){.mast-identity{gap:10px}.mast-identity img{width:44px;height:44px}.mast-identity h1{font-size:clamp(19px,5vw,25px)}}
+</style>
+<style>
+[data-ft-navigation="berkshire-13f"] .wrap{padding-inline:clamp(10px,1.8vw,24px)}
+.ft-dashboard-content .wrap{color:var(--ink-1);background:var(--page)}
+</style><link rel="stylesheet" href="./holdings-map.css">
+</head>
+<body>
+<nav class="berkshire-chapters" aria-label="本页章节"><a href="#holdings-map">持仓热图</a><a href="#quarter-report">季度报告</a><a href="#report-changes">季度变动</a><a href="#tab-history">历年综述</a><a href="#footer">数据来源</a></nav>
+<div class="wrap">
+<main>
+<header class="case-titlebar">
+  <img src="/library/previews/berkshire-13f.jpg" alt="巴菲特" width="60" height="60" title="巴菲特 · 美国国际贸易管理局，2015 年">
+  <div>
+    <h1>巴菲特持仓跟踪</h1>
+    <p class="case-intro"><a href="https://en.wikipedia.org/wiki/Warren_Buffett" target="_blank" rel="noopener noreferrer">巴菲特</a>长期掌舵的<a href="https://www.berkshirehathaway.com/" target="_blank" rel="noopener noreferrer" aria-label="伯克希尔·哈撒韦官网（新标签页打开）">伯克希尔</a>每季披露持仓。依据其 <a href="https://www.sec.gov/rules-regulations/staff-guidance/frequently-asked-questions-about-form-13f" target="_blank" rel="noopener noreferrer" aria-label="美国证监会关于 13F 的说明（新标签页打开）">13F</a> 报告，回看重仓股如何更替，并比较申报股票组合与伯克希尔 B 类普通股（BRK.B）的长期收益。</p>
+  </div>
+  <p id="subtitle"></p>
+</header>
+<p id="case-status" role="status">正在读取季度视图…</p>
+<div class="holdings-columns" hidden>
+<div class="holdings-main-column">
+<div class="holdings-intro">
+<section id="holdings-map" class="hm-primary" aria-labelledby="hm-title">
+  <div id="hm-hover" role="tooltip" hidden></div>
+  <div id="hm-event-popup" role="region" aria-label="季度事件详情" hidden><div class="event-popup-head"><span id="hm-event-quarter"></span><button id="hm-event-close" type="button" aria-label="关闭事件详情">×</button></div><div id="hm-event-stories"></div></div>
+    <div class="hm-head"><h2 id="hm-title">前 15 大持仓变迁</h2>
+    <div class="hm-toolbar"><strong id="hm-quarter"></strong><div class="hm-controls"><button type="button" id="hm-prev" aria-label="热图上一季度">‹</button><button type="button" id="hm-play" aria-pressed="false">▶ 播放</button><button type="button" id="hm-next" aria-label="热图下一季度">›</button></div>
+      <button type="button" id="hm-speed" title="点击切换播放倍速">倍速 1×</button></div>
+    <p id="hm-caption">金框标出所选季度，左侧列出该季前 15 大持仓。颜色越深，持仓比例越高。划过时间轴或拖动季度滑块可查看事件，点选标记可切换季度。</p></div>
+  <div class="hm-scroll" tabindex="0" role="region" aria-label="历史权重热图，可横向滚动" aria-describedby="hm-caption"><div id="hm-matrix">
+    <div class="hm-row event-row"><h3 class="event-heading" id="hm-event-title">大事年表</h3><div id="hm-marks" role="group" aria-labelledby="hm-event-title"></div></div>
+    <div class="hm-row"><span class="hm-side">当季排名 / 股票</span><div id="hm-axis" class="hm-cells"></div><span class="hm-weight hm-weight-heading">持仓比例</span></div>
+    <div id="hm-rows"></div>
+    <div class="hm-row hm-returns">
+      <div class="hm-side hm-return-key">
+        <b>累计收益对比</b>
+        <span class="portfolio">组合 <strong id="hm-return-portfolio"></strong></span>
+        <span class="brkb" title="伯克希尔 B 类普通股（BRK.B）">伯克希尔 <strong id="hm-return-brkb"></strong></span>
+      </div>
+      <div class="hm-return-track"><img id="hm-return-chart" alt="申报持仓组合与伯克希尔股票的累计收益对比"></div>
+      <div id="hm-return-axis" aria-hidden="true"></div>
+    </div>
+    <div class="hm-row"><label class="hm-side" for="hm-slider">持仓季度</label><div class="hm-track"><input id="hm-slider" type="range" min="0" step="1" aria-label="选择持仓季度"></div></div>
+  </div></div>
+  <div id="hm-legend" class="hm-legend"><b>占当季 13F 申报市值</b></div>
+  </section>
+<div class="case-analysis">
+<div class="filing-strip">
+<section class="filing-toolbar" aria-labelledby="position-title">
+  <div class="filing-heading"><h2 id="position-title"></h2><p id="rank-caption"></p></div>
+  <section class="quarter-details" id="quarter-head" aria-label="季度概览"></section>
+  <div class="q-tools"><label class="visually-hidden" for="quarter-select">持仓季度</label><select id="quarter-select"></select><div><button id="prev-quarter" aria-label="上一季">‹</button><button id="next-quarter" aria-label="下一季">›</button></div></div>
+</section>
+</div>
+<div id="quarter-report" class="report-nav" role="tablist" aria-label="持仓报告">
+  <button type="button" role="tab" id="tab-positions" aria-controls="report-positions" aria-selected="true">持仓明细</button>
+  <button type="button" role="tab" id="tab-history" aria-controls="overview-card" aria-selected="false" tabindex="-1">历年综述</button>
+</div>
+</div>
+</div>
+  <div class="quarter-report-primary">
+  <section class="card report-panel" id="report-positions" role="tabpanel" aria-labelledby="tab-positions" tabindex="0">
+    <div class="card-head">
+      <div>
+        <h3 id="holdings-title">季末持仓明细</h3>
+        <p class="sub" id="holdings-sub"></p>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="table-wrap detail-scroll" id="positions-scroll" role="region" aria-labelledby="holdings-title" tabindex="0">
+        <table id="holdings">
+          <caption class="visually-hidden">季末持仓明细</caption>
+          <thead>
+            <tr>
+              <th scope="col">#</th>
+              <th scope="col" >公司</th>
+              <th scope="col" class="num">持股数（万股）</th>
+              <th scope="col" class="num">市值（亿美元）</th>
+              <th scope="col">占组合比例</th>
+              <th scope="col" class="num">股数变动</th>
+              <th scope="col" class="num">本季股价涨跌</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="detail-status" id="positions-status" role="status"></div>
+      <p class="holdings-foot" id="holdings-foot"></p>
+    </div>
+  </section>
+
+
+  <section class="card report-panel" id="overview-card" role="tabpanel" tabindex="0" aria-labelledby="tab-history" hidden>
+    <div class="card-head">
+      <div>
+        <h2 id="overview-title">历年持仓解读</h2>
+        <p class="sub" id="overview-sub"></p>
+      </div>
+    </div>
+    <div class="card-body report-layout">
+      <article class="thinking" id="overview"></article>
+      <aside class="report-index"><div class="year-head"><label for="history-year">按季度回看</label><select id="history-year" aria-label="选择回看年份"><option value="">全部年份</option></select></div>
+      <div id="history-quarters"></div></aside>
+    </div>
+  </section>
+
+  </div>
+<footer id="footer"><h2>数据来源与口径</h2>
+  <p>持仓与行情均为内网数据，FtShare 数据接口待上线。</p>
+  <p>持仓范围以<a href="https://www.sec.gov/edgar/browse/?CIK=1067983&amp;owner=exclude" target="_blank" rel="noopener noreferrer">伯克希尔向美国证监会提交的 13F 季报</a>为准。持仓变动按相邻两季的记录比较。</p>
+  <p>组合收益按上季末申报市值加权估算，缺少期初价格的持仓剔除后重新分配权重。组合与伯克希尔股票的收益均不含分红。</p>
+</footer>
+</div>
+<div class="holdings-side-column">
+  <aside class="hm-aside" aria-label="案例介绍与当季持仓">
+    <section class="hm-summary" aria-label="所选季度持仓摘要">
+      <h3>前 15 大持仓集中度</h3>
+      <p class="hm-figure"><strong id="hm-total"></strong><span id="hm-summary-quarter"></span></p>
+      <img id="hm-trend" alt="截至选中季度的前十五大持仓集中度">
+      <p class="hm-changes"><b id="hm-lead"></b><span id="hm-story"></span></p>
+      <div id="hm-events"></div>
+    </section>
+    <section class="quarter-moves" id="move-summary" aria-labelledby="tab-changes" tabindex="-1">
+      <header><h3 id="tab-changes">季度变动</h3><span id="move-quarter"></span></header>
+      <p id="move-caption"></p><div id="move-bars"></div>
+      <a class="move-detail-link" href="#report-changes">查看完整变动明细 ↓</a>
+    </section>
+  </aside>
+  <section class="card move-detail-card" id="report-changes" aria-labelledby="move-detail-title" tabindex="-1">
+    <div class="card-head"><div><h3 id="move-detail-title">季度变动明细</h3><p class="sub" id="move-detail-period"></p></div></div>
+    <div class="card-body">
+      <div class="thinking" id="thinking"></div>
+      <div class="detail-scroll" id="moves-scroll" role="region" aria-labelledby="move-detail-title" tabindex="0"><div id="moves"></div></div>
+      <div class="detail-status" id="moves-status" role="status"></div>
+    </div>
+  </section>
+</div>
+</div>
+  </main>
+</div>
+
+
+<script type="module" src="./case.js"></script>
+</body></html>

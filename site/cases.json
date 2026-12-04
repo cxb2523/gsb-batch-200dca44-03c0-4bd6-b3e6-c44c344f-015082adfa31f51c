@@ -1,0 +1,86 @@
+[
+  {
+    "id": "etf-flow",
+    "title": "ETF 资金观测台",
+    "navTitle": "ETF 成交与申赎",
+    "description": "观察成交异动、日度净申赎与区间累计。",
+    "author": "FtShare",
+    "data": "盘中行情与日度资金",
+    "dataKind": "market",
+    "entry": "/etf/",
+    "source": "cases/etf/",
+    "tags": ["ETF", "资金"]
+  },
+  {
+    "id": "berkshire-13f",
+    "title": "巴菲特持仓跟踪",
+    "navTitle": "巴菲特 · 伯克希尔 13F",
+    "description": "回看伯克希尔的季度持仓与变动，比较申报股票组合与伯克希尔股票的收益。",
+    "author": "FtShare",
+    "data": "内网数据 · FtShare 数据接口待上线",
+    "dataKind": "test",
+    "entry": "/cases/berkshire-13f/",
+    "source": "cases/berkshire-13f/",
+    "tags": ["13F", "季度持仓"]
+  },
+  {
+    "id": "sector-flow",
+    "title": "板块资金动向",
+    "navTitle": "板块资金动向",
+    "description": "回看沪深板块分钟资金走势、净流入排行与核心成分股。",
+    "author": "FtShare",
+    "data": "FtShare 板块分钟资金流",
+    "dataKind": "market",
+    "entry": "/cases/sector-flow/",
+    "source": "cases/sector-flow/",
+    "tags": ["板块", "资金流向"]
+  },
+  {
+    "id": "kol-opinion-map",
+    "title": "主播观点地图",
+    "navTitle": "主播观点地图",
+    "description": "看当天哪些话题被聊得最多，每个话题谁在看多谁在看空，以及分歧有多大。",
+    "author": "FtShare",
+    "data": "抖音财经直播的公开口播内容，经语音转写后汇总",
+    "dataKind": "test",
+    "entry": "/cases/kol-opinion-map/",
+    "source": "cases/kol-opinion-map/",
+    "tags": ["KOL", "观点", "分歧"]
+  },
+  {
+    "id": "etf-divergence",
+    "title": "宽基 ETF 份额背离信号",
+    "navTitle": "宽基 ETF 份额背离",
+    "description": "观察净申赎与指数走势的背离，检验信号表现。",
+    "author": "FtShare",
+    "data": "FtShare 日频",
+    "dataKind": "market",
+    "entry": "/cases/etf-divergence/",
+    "source": "cases/etf-divergence/",
+    "tags": ["ETF", "量化研究"]
+  },
+  {
+    "id": "basis-monitor",
+    "title": "股指期货基差监测",
+    "navTitle": "股指期货基差",
+    "description": "观察四组股指期货的年化基差、期现点差与现货指数走势。",
+    "author": "FtShare",
+    "data": "内测数据 · FtShare 数据接口即将上线，敬请期待",
+    "dataKind": "test",
+    "entry": "/basis/",
+    "source": "cases/basis/",
+    "tags": ["股指期货", "基差"]
+  },
+  {
+    "id": "vix-watch",
+    "title": "波动与资金观察台",
+    "navTitle": "VIX 波动与资金",
+    "description": "联看六组指数的波动与 ETF 净申赎。",
+    "author": "FtShare",
+    "data": "VIX 为内测数据 · FtShare 数据接口即将上线，敬请期待",
+    "dataKind": "test",
+    "entry": "/vix/",
+    "source": "cases/vix/",
+    "tags": ["VIX", "宽基指数"]
+  }
+]

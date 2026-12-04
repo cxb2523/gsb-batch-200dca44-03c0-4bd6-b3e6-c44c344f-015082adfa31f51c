@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>创建我的看板 · FtShare</title>
+  <link rel="stylesheet" href="/author.css">
+  <script type="module" src="/create.js"></script>
+</head>
+<body class="create-page">
+<main class="author-wrap author-main">
+  <header class="create-heading">
+    <h1>我的看板</h1>
+    <p>选择一个起点，搭建自己的金融看板。</p>
+  </header>
+
+  <div class="create-layout">
+    <div class="create-options">
+      <section class="create-blank" aria-labelledby="blank-title">
+        <div>
+          <h2 id="blank-title">新建空白看板</h2>
+          <p>选择标的和指标，从第一张图开始。</p>
+        </div>
+        <a class="action solid" href="/workbench?preset=blank&amp;author=1">从空白开始 <span aria-hidden="true">→</span></a>
+      </section>
+
+      <section class="template-section" aria-labelledby="template-title">
+        <h2 id="template-title">从样例开始</h2>
+        <div class="starter-grid" id="starter-grid">
+          <article class="author-card template-card">
+            <h3>ETF 资金观测</h3>
+            <p>对照宽基指数走势与 ETF 资金流向。</p>
+            <ul class="template-metrics" aria-label="样例指标">
+              <li>日度净申赎</li><li>区间累计</li><li>指数走势</li>
+            </ul>
+            <a class="action" href="/workbench?copy=etf&amp;author=1">复制 ETF 样例 <span aria-hidden="true">→</span></a>
+          </article>
+          <article class="author-card template-card">
+            <h3>波动与资金</h3>
+            <p>联看恐慌指数与对应 ETF 的价格和资金。</p>
+            <ul class="template-metrics" aria-label="样例指标">
+              <li>恐慌指数</li><li>ETF 价格</li><li>净申赎</li>
+            </ul>
+            <a class="action" id="copy-vix" href="/workbench?copy=vix&amp;author=1" hidden>复制 VIX 样例 <span aria-hidden="true">→</span></a>
+            <p class="template-status" id="vix-availability">内测数据 · 暂未开放复制</p>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    <section class="author-card draft-section" aria-labelledby="draft-title">
+      <h2 id="draft-title">我的草稿</h2>
+      <p class="draft-storage">草稿仅保存在当前浏览器。跨设备使用时，可从编辑页导出配置。</p>
+      <p id="draft-status" role="status"></p>
+      <ul id="draft-list"></ul>
+    </section>
+  </div>
+</main>
+</body>
+</html>

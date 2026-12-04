@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FtShare 可视化工作台</title>
+  <link rel="service-desc" href="/api" type="application/json">
+  <link rel="stylesheet" href="/workbench-base.css">
+  <link rel="stylesheet" href="/workspace.css">
+  <script defer src="/echarts.min.js"></script>
+  <script type="module" src="/workspace.js"></script>
+</head>
+<body class="workbench">
+  <header class="topbar workspace-top"><div class="wrap top-inner">
+    <a class="brand" href="/" aria-label="FtShare 产品首页">
+      <img src="/ftai-mark.svg" alt="" width="34" height="34">
+      <strong>FtShare</strong>
+    </a>
+    <span class="top-title">可视化工作台</span>
+    <div class="actions">
+      <button type="button" id="theme" aria-pressed="false">深色</button>
+      <details class="more-actions" id="more-actions" open>
+        <summary>更多</summary>
+        <div>
+          <a class="api-link" href="/api">Agent API</a>
+          <button type="button" id="import">导入配置</button>
+          <button type="button" id="export" disabled>导出配置</button>
+          <button type="button" id="share" disabled>复制视图链接</button>
+        </div>
+      </details>
+      <button type="button" id="save-draft" disabled>保存草稿</button>
+      <button type="button" id="preview-board" class="primary" disabled>预览看板</button>
+      <input id="file" type="file" accept=".json,application/json" hidden>
+    </div>
+  </div></header>
+  <div class="studio wrap" inert>
+    <main class="board-main">
+      <header class="board-heading">
+        <div>
+          <h1 id="board-title">我的看板</h1>
+          <p id="board-meta"></p>
+        </div>
+        <div class="board-heading-actions">
+          <button type="button" id="new-board">新建看板</button>
+          <details id="board-settings" class="board-settings">
+            <summary>看板名称</summary>
+            <div class="name-edit">
+              <label>看板名称 <input id="board-name" maxlength="48"></label>
+              <button type="button" id="save-board-name" aria-label="保存看板名称">保存</button>
+            </div>
+          </details>
+        </div>
+      </header>
+      <section id="market-overview" class="market-overview" aria-label="数据概览" hidden></section>
+      <nav id="presets" aria-label="看板视图"></nav>
+      <details id="board-actions" class="board-actions" open>
+        <summary>区间与组图</summary>
+        <section class="board-toolbar" aria-label="看板操作">
+        <form id="range">
+          <div id="range-presets" aria-label="常用区间">
+            <button type="button" data-days="30">近 30 日</button>
+            <button type="button" data-days="90">近 90 日</button>
+            <button type="button" data-days="all">全区间</button>
+          </div>
+          <details id="range-custom" class="range-custom">
+            <summary>自定义区间</summary>
+            <div>
+              <label>起始 <input id="start" type="date" required></label>
+              <label>结束 <input id="end" type="date" required></label>
+              <button type="submit">应用区间</button>
+            </div>
+          </details>
+        </form>
+        <div class="board-buttons">
+          <button type="button" id="open-library" class="primary">添加数据</button>
+          <button type="button" id="add-chart">新增图表</button>
+        </div>
+        </section>
+      </details>
+      <section id="observation" class="observation" aria-label="标的与观察日期" hidden>
+        <div id="scope-control"></div>
+        <div id="observation-dates" class="observation-dates" hidden>
+          <button type="button" id="previous-day">前一交易日</button>
+          <label>观察日期 <input type="date" id="observation-date"></label>
+          <button type="button" id="next-day">后一交易日</button>
+          <button type="button" id="latest-day">最新</button>
+        </div>
+      </section>
+      <p id="status" class="feedback" role="status" aria-live="polite" hidden></p>
+      <input id="share-url" aria-label="视图链接" readonly hidden>
+      <nav id="charts" aria-label="图表导航" hidden></nav>
+      <section id="creation-next" class="creation-next card" aria-label="继续自定义" hidden></section>
+      <section id="canvas" aria-label="看板图表"></section>
+    </main>
+
+    <dialog id="drawer" class="drawer" aria-labelledby="drawer-title">
+      <header class="drawer-head">
+        <div><h2 id="drawer-title">图表编辑</h2><p id="drawer-context"></p></div>
+        <form method="dialog"><button type="submit" id="close-drawer">关闭</button></form>
+      </header>
+      <div id="drawer-switch" class="drawer-switch" aria-label="编辑区">
+        <button type="button" id="show-picker" aria-pressed="true">数据目录</button>
+        <button type="button" id="show-editor" aria-pressed="false">图表设置</button>
+        <button type="button" id="show-formulas" aria-pressed="false">公式曲线</button>
+      </div>
+      <p id="drawer-status" class="feedback" role="status" aria-live="polite" hidden></p>
+      <div class="drawer-body">
+      <section id="formulas-panel" hidden>
+        <div id="formula-series" aria-label="可引用序列"></div>
+        <div id="formula-examples" class="chart-actions"></div>
+        <form id="formula-form">
+          <label>公式 <textarea id="formula-expression" maxlength="220" rows="3" required placeholder="例如 (A / B - 1) * 100"></textarea></label>
+          <div class="side-by-side">
+            <label>曲线名称 <input id="formula-label" maxlength="48" required></label>
+            <label>单位 <input id="formula-unit" maxlength="16" placeholder="%、亿元或倍"></label>
+          </div>
+          <div class="side-by-side">
+            <label>日期对齐
+              <select id="formula-align"><option value="intersection">只用共同观测日</option><option value="previous">向过去取值</option></select>
+            </label>
+            <label>显示方式
+              <select id="formula-placement"><option value="panel">独立子图</option><option value="overlay">同单位叠加</option></select>
+            </label>
+          </div>
+          <label id="formula-age-field" hidden>向过去取值的最长天数 <input id="formula-age" type="number" value="45" min="1" max="366"></label>
+          <details id="formula-event">
+            <summary>阈值事件</summary>
+            <div class="side-by-side">
+              <label>阈值 <input id="formula-threshold" type="number" step="any" placeholder="选填"></label>
+              <label>方向 <select id="formula-direction"><option value="both">向上和向下</option><option value="up">向上</option><option value="down">向下</option></select></label>
+            </div>
+          </details>
+          <div class="chart-actions">
+            <button type="submit" id="calculate-formula" class="primary">计算并画图</button>
+            <button type="button" id="new-formula" hidden>新建公式</button>
+          </div>
+        </form>
+        <div id="formula-list" aria-label="已保存的公式"></div>
+      </section>
+      <section id="editor" hidden>
+        <div class="name-edit">
+          <label>图表名称 <input id="chart-name" maxlength="48"></label>
+          <button type="button" id="save-chart-name" aria-label="保存图表名称">保存</button>
+        </div>
+        <label>显示方式
+          <select id="layout">
+            <option value="overlay">叠加，按单位分轴</option>
+            <option value="stacked">按单位分子图</option>
+          </select>
+        </label>
+        <div class="chart-actions">
+          <button type="button" id="duplicate-chart">复制图表</button>
+          <button type="button" id="up-chart">上移</button>
+          <button type="button" id="down-chart">下移</button>
+          <button type="button" id="remove-chart">删除图表</button>
+        </div>
+        <div id="series" aria-label="当前图表序列"></div>
+        <details id="annotations">
+          <summary>参考线与事件</summary>
+          <label>类型 <select id="annotation-kind"><option value="date">事件日期</option><option value="price">水平价位</option></select></label>
+          <label id="annotation-date-field">日期 <input id="annotation-date" type="date"></label>
+          <label id="annotation-price-field" hidden>价位 <input id="annotation-price" type="number" step="any"></label>
+          <label>标记名称 <input id="annotation-label" maxlength="48"></label>
+          <button type="button" id="add-annotation">添加标记</button>
+          <div id="annotation-list"></div>
+        </details>
+      </section>
+
+      <section id="dataset-panel">
+        <div id="catalog-picker">
+          <label for="catalog-search">搜索名称、代码或指标</label>
+          <input id="catalog-search" type="search" maxlength="100" placeholder="例如 沪深300、000001、净申赎" autocomplete="off" aria-controls="catalog-results">
+          <div id="catalog-filters" aria-label="数据类别"></div>
+          <p id="catalog-count" class="coverage" role="status"></p>
+          <section id="instrument-sources" aria-label="标的可画指标" hidden></section>
+          <div id="catalog-results" aria-label="搜索结果"></div>
+          <button type="button" id="catalog-more" hidden>查看更多</button>
+        </div>
+        <form id="picker">
+          <div id="chosen-instrument" class="chosen-instrument">
+            <div><strong id="chosen-label"></strong><p id="chosen-source"></p></div>
+            <button type="button" id="change-instrument">更换标的</button>
+          </div>
+          <input id="dataset" type="hidden">
+          <input id="instrument" type="hidden">
+          <label id="snapshot-field">快照 <select id="snapshot"></select></label>
+          <p class="coverage" id="coverage"></p>
+          <label id="period-field" hidden>行情周期 <select id="period"></select></label>
+          <label>指标 <select id="metric"></select></label>
+          <p class="coverage" id="method"></p>
+          <fieldset id="guide-chart-types" hidden>
+            <legend>选择图型</legend>
+            <div id="guide-chart-options" class="guide-chart-options"></div>
+          </fieldset>
+          <div class="side-by-side">
+            <label id="standard-type">图型 <select id="type"></select></label>
+            <label id="transform-field">口径 <select id="transform"></select></label>
+          </div>
+          <div class="chart-actions">
+            <button type="submit" id="add-series" class="primary">加入图表</button>
+            <button type="submit" id="add-and-view">添加并查看</button>
+            <button type="button" id="cancel-edit" hidden>取消编辑</button>
+          </div>
+        </form>
+      </section>
+      </div>
+    </dialog>
+  </div>
+</body>
+</html>

@@ -1,0 +1,40 @@
+name: Publish merged opinion snapshot
+on:
+  push:
+    branches: [test, main]
+    paths:
+      - cases/kol-opinion-map/frontend/board-data.js
+      - scripts/publish-opinion-snapshot.py
+      - scripts/check-opinion-render.cjs
+      - .github/workflows/kol-publish.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: kol-production-snapshot
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'FTShare-Lab/FtShare_fincase' && (github.ref_name == 'test' || github.ref_name == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate the data from the merged PR
+        run: python3 scripts/publish-opinion-snapshot.py prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Verify the candidate on desktop and mobile
+        run: |
+          npm install --prefix "$RUNNER_TEMP/kol-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.58.2
+          NODE_PATH="$RUNNER_TEMP/kol-browser/node_modules" node scripts/check-opinion-render.cjs candidate
+      - name: Publish the snapshot and compare the live data
+        run: python3 scripts/publish-opinion-snapshot.py publish
+        env:
+          KOL_PUBLISH_KEY: ${{ secrets.KOL_PUBLISH_KEY }}
+      - name: Verify the production theme
+        run: NODE_PATH="$RUNNER_TEMP/kol-browser/node_modules" node scripts/check-opinion-render.cjs live

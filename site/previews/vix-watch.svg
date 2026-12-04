@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 420" role="img" aria-labelledby="title">
+  <title id="title">VIX 波动与资金</title>
+  <rect width="840" height="420" fill="#ecf4f4"/>
+  <g transform="translate(72 84)" fill="none" stroke="#24766e" stroke-width="5" stroke-linecap="round">
+    <circle cx="40" cy="40" r="39"/>
+    <path d="M14 42h12l7-15 12 29 9-22 5 8h8"/>
+  </g>
+  <text x="72" y="245" font-family="sans-serif" font-size="60" font-weight="700" fill="#183e3a">VIX 波动与资金</text>
+  <text x="75" y="304" font-family="sans-serif" font-size="28" fill="#46655f">FtShare</text>
+</svg>

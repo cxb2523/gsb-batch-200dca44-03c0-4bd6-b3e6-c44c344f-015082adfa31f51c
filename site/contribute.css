@@ -1,0 +1,72 @@
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+.contribution-page {
+  width: min(100%, 1200px);
+  margin-inline: auto;
+  padding-block: clamp(16px, 3vw, 40px) 56px;
+  color: var(--ft-ink);
+  font: 400 16px/1.65 var(--ft-site-font);
+  container-type: inline-size;
+}
+.contribution-page :is(h1, h2, h3, p, dl, dd, ol) { margin: 0; }
+.contribution-page a { text-decoration: none; }
+.contribution-page a:focus-visible { outline: 3px solid var(--ft-focus); outline-offset: 4px; }
+.community-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(290px, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--ft-rule);
+  border-radius: 16px;
+  background: var(--ft-chrome);
+}
+.intro-copy, .submit-panel { padding: clamp(24px, 3.6cqi, 46px); }
+.intro-copy { align-self: center; }
+.intro-copy h2 { color: var(--ft-ink); font-size: clamp(30px, 3.8cqi, 50px); line-height: 1.18; letter-spacing: -.04em; }
+.intro-copy h2 a { color: inherit; }
+.intro-copy h2 a span { color: var(--ft-accent); font-size: .55em; vertical-align: middle; }
+.intro-copy h2 a:hover { color: var(--ft-accent); }
+.intro-copy .intro-description { margin-top: 18px; max-width: 32em; color: var(--ft-muted); }
+.intro-copy .access-list { display: flex; flex-wrap: wrap; gap: 6px 16px; list-style: none; margin: 16px 0 18px; padding: 0; color: var(--ft-ink); font-size: 14px; font-weight: 650; }
+.access-list a { color: var(--ft-accent); text-decoration: underline; text-underline-offset: 3px; }
+.access-list a:hover { text-decoration-thickness: 2px; }
+.access-list li + li { border-inline-start: 1px solid var(--ft-rule); padding-inline-start: 16px; }
+.docs-link { color: var(--ft-accent); font-size: 14px; font-weight: 650; }
+.submit-panel { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; color: white; background: #153ba5; }
+.section-label { font-size: 14px; font-weight: 650; color: #d9e4ff; }
+.submit-panel h1 { margin-block: 8px 12px; font-size: clamp(28px, 3.1cqi, 40px); line-height: 1.2; }
+.submit-panel > p:not(.section-label) { max-width: 23em; color: #edf2ff; }
+.repo-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.repo-actions a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 14px; border: 1px solid transparent; border-radius: 6px; font-weight: 650; }
+.repo-home { background: white; color: #16358d; }
+.repo-home:hover { background: #e9efff; }
+.repo-actions .repo-fork { border-color: #a8bdf5; color: white; }
+.repo-fork:hover { background: #214ab4; }
+.repo-actions a:focus-visible { outline-color: white; }
+.case-index { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.case-index a { display: block; padding-top: 10px; border-top: 2px solid var(--ft-rule); }
+.case-index a:hover { border-color: var(--ft-accent); }
+.case-index strong { color: var(--ft-ink); display: block; font-size: 16px; }
+.case-index strong::after { content: ' ↗'; color: var(--ft-accent); }
+.case-index span { display: block; margin-top: 4px; color: var(--ft-muted); font-weight: 400; }
+.docs-link:hover, .community-section a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.community-section { display: grid; grid-template-columns: minmax(155px, 24%) 1fr; gap: 24px; padding-block: clamp(26px, 3.4cqi, 42px); border-bottom: 1px solid var(--ft-rule); }
+.section-heading h2 { margin: 0 0 7px; font-size: clamp(22px, 2.5cqi, 30px); line-height: 1.35; }
+.community-section a { color: var(--ft-accent); font-size: 14px; font-weight: 650; }
+.submit-steps p, .review-note { color: var(--ft-muted); font-size: 14px; }
+.submit-steps { padding-left: 1.6em; }
+.submit-steps li { padding-left: 6px; }
+.submit-steps li::marker { color: var(--ft-accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+.submit-steps li + li { margin-top: 16px; }
+.submit-steps h3 { font-size: 17px; }
+.submit-steps a { display: inline-block; margin-top: 5px; }
+.contribution-page .review-note { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--ft-rule); }
+@container (max-width: 760px) {
+  .community-intro { grid-template-columns: 1fr; }
+  .community-section { grid-template-columns: 1fr; gap: 15px; }
+  .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .section-heading h2 { margin: 0; }
+}
+@container (max-width: 500px) {
+  .case-index { grid-template-columns: 1fr; gap: 12px; }
+  .intro-copy, .submit-panel { padding: 22px; }
+}

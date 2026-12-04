@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>宽基 ETF 份额背离信号 · FtShare</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="/echarts.min.js"></script>
+<script type="module" src="app.mjs"></script>
+</head>
+<body>
+<header class="signal-header">
+  <h1>宽基 ETF 份额背离信号</h1>
+  <p class="signal-intro">指数下跌时 ETF 却有净申购，或指数上涨时 ETF 却有净赎回，就是<strong>份额背离</strong>。本页标出背离明显的交易日，展示随后 5、20 和 60 个交易日的指数涨跌。</p>
+  <div class="signal-meta"><span id="market-status">FtShare 日频数据</span>
+    <details><summary>数据与计算口径</summary><div>
+      <p>申购会新增 ETF 份额，赎回会减少份额。本页用份额变化和单位净值估算净申赎金额，再除以前一交易日的 ETF 篮子规模。多日占比为每日占比之和。</p>
+      <p>默认比较上证指数与全部宽基 ETF 的近 5 个交易日。只有价格与资金反向、且背离程度进入历史分布两端各 2.5% 时，才标记信号。</p>
+      <p id="coverage-status"></p></div></details>
+  </div>
+  <nav id="nav" aria-label="背离信号页面"></nav>
+</header>
+<main id="main">
+<p id="market-state" role="status">正在加载 FtShare 行情</p>
+<noscript>启用 JavaScript 后可查看交互图表。</noscript>
+
+<!-- ============ 复现 ============ -->
+<section id="s-rep" data-title="信号探索">
+<div class="card">
+<div class="signal-card-head">
+  <h2>背离信号与密度</h2>
+  <button type="button" class="b" id="reset-filters">恢复默认</button>
+</div>
+<div class="signal-filters" id="ctrl"></div>
+<details class="signal-advanced">
+  <summary>高级筛选</summary>
+  <div class="signal-filters" id="advanced-ctrl"></div>
+</details>
+<div class="banner" id="rep-banner"></div>
+<div id="rep-chart" style="height:640px"></div>
+</div>
+<div class="card">
+<h2>当前参数下的事件表现</h2>
+<div class="kpis" id="rep-kpis"></div>
+<div class="scroll"><table id="rep-table"></table></div>
+<p class="note">同向信号按“密度回看”天数归簇。收益以 T+1 收盘为统计基准，超额收益减去历史交易日的平均收益。净申赎按归属日回看，份额和净值的盘中可用时间尚未核验。</p>
+</div>
+</section>
+
+<!-- ============ 资金流全景 ============ -->
+<section id="s-flow" data-title="资金流全景">
+<div class="card">
+<h2>宽基 ETF 每日净申购（亿元）与上证指数</h2>
+<div class="ctrl"><label>聚合 <select id="flow-agg"><option value="1">日</option><option value="5">周（5日）</option><option value="21">月（21日）</option></select></label></div>
+<div id="flow-chart" style="height:520px"></div>
+<p class="note">净申购 = 份额变化 × 当日单位净值。深市按下一实际交易日的份额记录对齐。缺失份额、净值或待核实的折算日留空。</p>
+</div>
+<div class="card">
+<h2>累计净申购（按指数家族）</h2>
+<p id="cumulative-window" class="note"></p>
+<div id="cum-chart" style="height:420px"></div>
+</div>
+<div class="card">
+<h2>净申购最大 / 净赎回最大的 20 天</h2>
+<div class="grid2"><div class="scroll"><table id="top-in"></table></div><div class="scroll"><table id="top-out"></table></div></div>
+</div>
+<div class="card"><h2>ETF 篮子</h2><div class="scroll"><table id="meta-table"></table></div></div>
+</section>
+
+<!-- ============ 信号检验 ============ -->
+<section id="s-test" data-title="信号检验">
+<div class="card">
+<h2>1. 全样本分位 vs 扩展窗口分位</h2>
+<p class="note">全样本分位用于事后对照。扩展窗口按当日及此前的归属日计算。以簇首日的下一交易日收盘为收益统计基准，p 值取自随机日对照。</p>
+<div class="scroll"><table id="t-rep"></table></div>
+</div>
+<div class="card">
+<h2>2. 三种口径对比</h2>
+<p class="note">背离（资金 z − 价格 z）、纯资金（只看 5 日净申购）、纯价格（只看 5 日涨跌），窗口与分位相同。</p>
+<div class="ctrl"><label>分位方式 <select id="ctl-mode"><option value="expanding">扩展窗口（按归属日）</option><option value="full">全样本（事后）</option></select></label>
+<label>持有期 <select id="ctl-h"><option>5</option><option>10</option><option selected>20</option><option>60</option></select></label></div>
+<div class="grid2"><div id="ctl-buy" style="height:330px"></div><div id="ctl-sell" style="height:330px"></div></div>
+<div class="scroll"><table id="t-ctl"></table></div>
+</div>
+<div class="card">
+<h2>3. 价格暴跌簇按资金确认分组</h2>
+<p class="note">比较簇首日及此前 10 个自然日内有无资金信号。资料不足的事件保留在明细表中。</p>
+<div class="ctrl"><label>分位方式 <select id="split-mode"><option value="expanding">扩展窗口</option><option value="full">全样本</option></select></label></div>
+<div class="grid2"><div id="split-chart" style="height:320px"></div><div class="scroll"><table id="t-split"></table></div></div>
+</div>
+<div class="card">
+<h2>4. 事件前后的平均路径</h2>
+<p class="note">横轴为相对事件日的交易日数。左轴为上证累计对数收益（%）及其 25% 与 75% 分位。右轴为宽基 ETF 累计净申赎（占规模 %）。</p>
+<div class="ctrl" id="path-controls"><label>事件 <select id="path-sel"></select></label></div>
+<div id="path-chart" style="height:480px"></div>
+<p class="note signal-empty" id="path-empty" hidden>暂无同时覆盖价格和资金的完整事件窗口。</p>
+</div>
+</section>
+
+<details class="signal-sources" id="signal-sources" open hidden>
+  <summary>数据来源 · FtShare 接口</summary>
+  <dl>
+    <div>
+      <dt>ETF 日份额</dt>
+      <dd><code>ft_v2_etf_share</code><span>取日频份额和日期（fund_share、trade_date），计算份额变化。</span></dd>
+    </div>
+    <div>
+      <dt>ETF 单位净值</dt>
+      <dd><code>ft_v2_etf_net_value</code><span>取原始单位净值和归属日（unit_nav、nav_date），用于估算净申赎和篮子规模。</span></dd>
+    </div>
+    <div>
+      <dt>指数日线</dt>
+      <dd><code>ft_v1_index_candlesticks</code><span>取每日收盘点位和时间（close、ts_millis），用于指数走势和事件收益。</span></dd>
+    </div>
+    <div id="signal-pcf-source" hidden>
+      <dt>申赎清单补充净值</dt>
+      <dd><code>ft_v2_etf_pre_single</code> / <code>ft_v1_etf_pcf_etf_pcf_download</code><span>盘前净值与原始清单的基金代码、净值和归属日核对一致后补入。</span></dd>
+    </div>
+    <div id="signal-calendar-source" hidden>
+      <dt>交易日历</dt>
+      <dd><code>ft_v1_time_trading_calendar</code><span>校验增量行情的交易日期。</span></dd>
+    </div>
+  </dl>
+</details>
+
+</main>
+
+
+</body>
+</html>

@@ -1,0 +1,6 @@
+cases/etf/data/demo-seed.json export-ignore
+cases/basis/site/sample.mjs export-ignore
+cases/etf-divergence/site/sample.mjs export-ignore
+cases/basis/site/index.html export-ignore
+cases/basis/site/app.js export-ignore
+site/previews/etf-divergence.jpg export-ignore

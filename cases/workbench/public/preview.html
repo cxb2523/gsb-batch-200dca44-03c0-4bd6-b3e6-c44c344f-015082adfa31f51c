@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>预览看板 · FtShare</title>
+  <link rel="stylesheet" href="/author.css">
+  <script defer src="/echarts.min.js"></script>
+  <script type="module" src="/preview.js"></script>
+</head>
+<body>
+<main class="author-wrap author-main">
+  <header class="preview-head">
+    <div><h1 id="preview-title">预览看板</h1><p id="preview-summary" class="muted"></p></div>
+    <div id="preview-actions" class="author-actions" hidden>
+      <a class="action" id="edit" href="/create">返回编辑</a>
+      <button class="action" type="button" id="preview-save">保存草稿</button>
+      <button class="action" type="button" id="preview-share">复制预览链接</button>
+      <button class="action solid" type="button" id="prepare">准备贡献</button>
+    </div>
+  </header>
+  <p id="preview-status" class="feedback" role="status">正在生成预览…</p>
+  <button id="preview-retry" class="action" type="button" hidden>重新生成</button>
+  <input id="preview-link" aria-label="预览链接" readonly hidden>
+  <div id="preview-charts" class="preview-charts"></div>
+  <section id="contribution" class="contribution-section author-card" aria-labelledby="contribution-title" hidden>
+    <h2 id="contribution-title" tabindex="-1">准备贡献看板</h2>
+    <p class="muted" id="contribution-note">将案例包解压到 GitHub Fork 的仓库根目录后提交 Pull Request。合并后，案例会在下一次发布时进入侧栏。</p>
+    <form id="contribution-form">
+      <label>案例标识 <input name="slug" required maxlength="64" pattern="[a-z][a-z0-9]*(?:-[a-z0-9]+)*" placeholder="例如 etf-flow-study"></label>
+      <label>作者署名 <input name="author" required maxlength="48"></label>
+      <label>看板简介 <textarea name="description" required maxlength="140" rows="2"></textarea></label>
+      <button class="action solid" type="submit">下载案例包</button>
+    </form>
+    <div class="contribute-links">
+      <a class="action" href="https://github.com/FTShare-Lab/FtShare_fincase/fork" target="_blank" rel="noopener noreferrer">Fork 案例库</a>
+      <a class="action" href="https://github.com/FTShare-Lab/FtShare_fincase/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">提交指南</a>
+    </div>
+  </section>
+</main>
+</body>
+</html>

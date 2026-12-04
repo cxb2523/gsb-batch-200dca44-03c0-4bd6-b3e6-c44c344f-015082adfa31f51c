@@ -1,0 +1,52 @@
+name: Check financial cases
+on:
+  push:
+    branches: [test, main]
+  pull_request:
+    branches: [test, main]
+permissions:
+  contents: read
+jobs:
+  release-source:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify release comes from the official test branch
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          SOURCE_BRANCH: ${{ github.head_ref }}
+        run: test "$SOURCE_REPOSITORY" = "$GITHUB_REPOSITORY" && test "$SOURCE_BRANCH" = test
+  etf:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cases/etf
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cases/etf/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:pages
+      - run: npm run validate
+      - run: npm run check:release
+      - run: npm run deploy:check
+      - run: docker build -t ftshare-etf-dashboard:ci .
+      - run: npm run release:archive
+  source-boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node scripts/check-release.mjs
+      - run: node scripts/check-docs.mjs
+      - run: node scripts/build-case-library.mjs
+      - run: npm --prefix cases/etf ci
+      - run: npm --prefix cases/etf run build
+      - name: Check case routes, Pages entries, and chart behavior
+        run: node --test scripts/tests/case-library-pages.test.mjs cases/basis/sample.test.mjs cases/etf-divergence/signal.test.mjs

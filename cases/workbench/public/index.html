@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FtShare 可视化工作台</title>
+  <link rel="service-desc" href="/api" type="application/json">
+  <link rel="stylesheet" href="/workbench-base.css">
+  <script defer src="/echarts.min.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="FtShare 可视化工作台首页">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M7 21l6-7 5 4 7-9M20 9h5v5" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <strong>FtShare</strong>
+    </a>
+    <span class="top-title">可视化工作台</span>
+    <div class="actions">
+      <a class="api-link" href="/api">Agent API</a>
+      <button type="button" id="import">导入配置</button>
+      <button type="button" id="export" disabled>导出配置</button>
+      <button type="button" id="share" class="primary" disabled>复制视图链接</button>
+      <input id="config-file" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+  <div class="workspace">
+    <aside class="controls" aria-label="图表设置">
+      <nav id="templates" aria-label="案例模板"></nav>
+      <details id="settings" open>
+        <summary>图表设置</summary>
+      <form id="controls">
+        <label>数据 <select id="snapshot"></select></label>
+        <label>标的 <select id="instrument"></select></label>
+        <fieldset class="dates">
+          <legend>观察区间</legend>
+          <label>起始 <input id="start" type="date" required></label>
+          <label>结束 <input id="end" type="date" required></label>
+          <div class="date-coverage">
+            <span id="available-dates"></span>
+            <button type="button" id="full-range">用全区间</button>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>指标与图型</legend>
+          <div id="metrics"></div>
+        </fieldset>
+        <button type="submit" id="apply" class="primary apply">更新图表</button>
+        <p id="form-feedback" role="status" hidden></p>
+      </form>
+      </details>
+    </aside>
+    <main>
+      <section class="overview" aria-labelledby="title">
+        <div>
+          <p id="market" class="metadata"></p>
+          <h1 id="title">可视化工作台</h1>
+          <p id="description"></p>
+        </div>
+        <div id="quote" class="quote" hidden>
+          <span id="quote-label"></span>
+          <strong id="quote-value"></strong>
+          <span id="quote-date"></span>
+        </div>
+      </section>
+      <p id="feedback" class="feedback" role="status" aria-live="polite" hidden></p>
+      <div id="share-field" class="feedback" hidden>
+        <label for="share-url">视图链接</label><input id="share-url" readonly>
+      </div>
+      <section class="card" aria-label="市场图表">
+        <div class="chart-head">
+          <div>
+            <h2 id="chart-title">历史走势</h2>
+            <p id="chart-range" class="secondary"></p>
+          </div>
+          <span id="source-badge" class="badge" hidden></span>
+        </div>
+        <div id="chart" role="img" aria-label="历史走势"></div>
+        <p id="empty" class="empty" hidden>所选区间暂无可用数据。</p>
+      </section>
+      <details class="card details">
+        <summary>数据与口径</summary>
+        <div id="data-notes"></div>
+      </details>
+    </main>
+  </div>
+</body>
+</html>

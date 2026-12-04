@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>股指期货基差监测 · FtShare</title>
+  <link rel="stylesheet" href="/basis/basis.css">
+  <script src="/basis/app.js" type="module"></script>
+</head>
+<body>
+  <nav class="basis-page-links" aria-label="基差导航">
+    <a href="#monitor">基差监测</a>
+    <a href="#backtest">样例回测</a>
+  </nav>
+  <main class="basis">
+    <section id="monitor" aria-labelledby="basis-title">
+      <header class="basis-intro">
+        <p class="basis-sample">合成样例</p>
+        <h1 id="basis-title">股指期货基差监测</h1>
+        <p>联看年化基差、现货指数与两期基差变化。</p>
+      </header>
+      <div class="basis-panel">
+        <div class="basis-controls">
+        <label>合约
+          <select id="contract">
+            <option value="IH">上证 50（IH）</option>
+            <option value="IF">沪深 300（IF）</option>
+            <option value="IC" selected>中证 500（IC）</option>
+            <option value="IM">中证 1000（IM）</option>
+          </select>
+        </label>
+        <label>观察窗口
+          <select id="range">
+            <option value="260">近 1 年</option>
+            <option value="780" selected>近 3 年</option>
+            <option value="0">全部样例</option>
+          </select>
+        </label>
+        <label>截至日期 <input id="end" type="date" min="2021-01-04" max="2025-12-31" value="2025-12-31"></label>
+        </div>
+        <dl class="basis-stats">
+          <div><dt>年化基差</dt><dd id="annual">—</dd></div>
+          <div><dt>期现点差</dt><dd id="spread">—</dd></div>
+          <div><dt>现货收盘</dt><dd id="close">—</dd></div>
+          <div><dt>两期基差变化</dt><dd id="change">—</dd></div>
+        </dl>
+        <div class="basis-chart">
+          <h2>年化基差与指数走势</h2>
+          <p id="window" class="basis-caption"></p>
+          <div id="basis-chart" class="chart-canvas" role="img" aria-label="年化基差、指数收盘和两期基差变化图" aria-busy="true"></div>
+        </div>
+      </div>
+    </section>
+    <section id="backtest" class="basis-panel basis-backtest" aria-labelledby="backtest-title">
+      <h2 id="backtest-title">样例回测</h2>
+      <p class="subtitle">用两期基差变化设定下一期仓位，按指数收益计算样例净值。</p>
+      <div class="basis-controls">
+        <label>基差变化阈值（百分点） <input id="threshold" type="number" min="0.05" max="5" step="0.05" value="0.4"></label>
+        <label>单边成本（基点） <input id="cost" type="number" min="0" max="100" step="1" value="2"></label>
+      </div>
+      <dl class="basis-stats">
+        <div><dt>样例收益</dt><dd id="return">—</dd></div>
+        <div><dt>最大回撤</dt><dd id="drawdown">—</dd></div>
+        <div><dt>仓位变化次数</dt><dd id="trades">—</dd></div>
+        <div><dt>最新样例仓位</dt><dd id="position">—</dd></div>
+      </dl>
+      <div id="strategy-chart" class="chart-canvas" role="img" aria-label="样例策略和同期指数净值图" aria-busy="true"></div>
+      <p class="basis-caption">基差变化达到正阈值时下一期持多，达到负阈值时持空，其余为空仓。样例日期和数值由程序生成。</p>
+    </section>
+  </main>
+</body>
+</html>
